@@ -1,401 +1,70 @@
-use std::convert::TryFrom;
-use std::path::Path;
-use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 
-use sha2::Digest;
-use tokio::fs;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tonic::{Request, Response, Status, Streaming};
+use tokio::sync::mpsc;
+use tonic::transport::ServerTlsConfig;
 
-#[allow(clippy::result_large_err)]
-pub mod filevault {
-    tonic::include_proto!("filevault");
-}
-
-use filevault::file_vault_server::FileVault;
-use filevault::*;
-
-use crate::api::auth::generate_token;
-use crate::cache::redis_cache::RedisCache;
-use crate::db::{
-    check_user, delete_file, get_all_files, get_file, insert_file, new_user, update_nb_download,
+use crate::{
+    app_state::AppState,
+    auth,
+    grpc::handlers::{filevault::file_vault_server::FileVaultServer, FileVaultService},
+    rate_limiter::{grpc_rate_limit_interceptor, RateLimitState},
 };
-use crate::grpc::auth::authenticate_request;
-use crate::kafka::handlers::Transaction;
-use crate::kafka::producer::FileEvent;
 
-pub struct FileVaultService {
-    pub pool: sqlx::PgPool,
-    pub jwt_secret: String,
-    pub max_upload_bytes: u64,
-    pub transaction: Transaction,
-    pub cache: Option<RedisCache>,
-    //pub kafka: KafkaProducer,
-}
+pub async fn run_grpc_server(app_state: AppState) -> Result<(), String> {
+    let addr = format!("{}:{}", app_state.host, app_state.port)
+        .parse::<std::net::SocketAddr>()
+        .map_err(|e| e.to_string())?;
 
-pub struct MyFile {
-    pub file: fs::File,
-    pub file_path: String,
-}
+    let service = FileVaultServer::with_interceptor(
+        FileVaultService { app_state },
+        grpc_rate_limit_interceptor(Arc::new(Mutex::new(RateLimitState::new()))),
+    );
 
-fn cache_matches_request(file: &crate::db::File, file_id: i64, user_id: i64) -> bool {
-    i64::from(file.id) == file_id && file.user_id.map(i64::from) == Some(user_id)
-}
-
-#[tonic::async_trait]
-impl FileVault for FileVaultService {
-    async fn list(&self, request: Request<ListRequest>) -> Result<Response<ListResponse>, Status> {
-        let claims = authenticate_request(&request, &self.jwt_secret).map_err(|error| *error)?;
-        let user_id = claims.sub;
-
-        let req = request.into_inner();
-        tracing::info!(user_id = user_id, "Files listing");
-
-        let files = get_all_files(
-            self.pool.clone(),
-            user_id as i32,
-            req.limit as i64,
-            req.page as i64,
-        )
+    let tls_config = auth::build_tonic_mtls_config()
         .await
-        .map_err(|error| Status::internal(error.to_string()))?;
+        .map_err(|e| e.to_string())?;
 
-        let total =
-            i32::try_from(files.len()).map_err(|_| Status::internal("too many files to return"))?;
+    let mut server = configure_tls(tls_config)?;
 
-        let files = files
-            .into_iter()
-            .map(|file| File {
-                id: i64::from(file.id),
-                user_id: i64::from(file.user_id.unwrap_or_default()),
-                name: file.name,
-                size: file.size,
-                sha256: file.sha256,
-                file_path: file.file_path,
-                created_at: file.created_at.timestamp(),
-                nb_downloads: file.nb_downloads,
-            })
-            .collect();
+    // Créer un channel pour le signal Ctrl+C
+    let (tx_shutdown, rx_shutdown) = mpsc::channel::<()>(1);
 
-        Ok(Response::new(ListResponse { files, total }))
-    }
+    // Spawner une tâche pour écouter Ctrl+C
+    tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("[SHUTDOWN]: Ctrl+C reçu, arrêt gracieux...");
+        let _ = tx_shutdown.send(()).await;
+    });
 
-    async fn delete(
-        &self,
-        request: Request<DeleteRequest>,
-    ) -> Result<Response<DeleteResponse>, Status> {
-        let claims = authenticate_request(&request, &self.jwt_secret).map_err(|error| *error)?;
-        let user_id = claims.sub;
+    println!("[SERVER]: starting grpc on {addr}");
 
-        let file_id = i32::try_from(request.into_inner().id)
-            .map_err(|_| Status::invalid_argument("file id is out of range"))?;
-
-        tracing::info!(user_id = user_id, "Files deleting");
-
-        delete_file(self.pool.clone(), file_id, user_id as i32)
-            .await
-            .map_err(|e| Status::internal(e.to_string()))?;
-
-        tokio::spawn({
-            let event = FileEvent::Deleted {
-                user_id,
-                file_id: file_id as i64,
-                deleted_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            };
-            let transaction = self.transaction.clone();
-            async move {
-                if let Err(e) = transaction.push(event).await {
-                    tracing::error!(err = %e, "Kafka publish error");
-                }
-            }
+    // Créer une future pour le serveur avec graceful shutdown
+    let server_future = server
+        .add_service(service)
+        .serve_with_shutdown(addr, async {
+            let mut rx = rx_shutdown;
+            let _ = rx.recv().await;
+            tracing::info!("[SHUTDOWN]: Server gRPC arrêt demandé");
         });
 
-        Ok(Response::new(DeleteResponse { succes: true }))
-    }
+    // Attendre le serveur (avec signal Ctrl+C)
+    server_future.await.map_err(|e| e.to_string())?;
 
-    async fn upload(
-        &self,
-        request: Request<Streaming<UploadChunk>>,
-    ) -> Result<Response<UploadResponse>, Status> {
-        let claims = authenticate_request(&request, &self.jwt_secret).map_err(|error| *error)?;
-        let user_id = claims.sub;
-        let mut stream = request.into_inner();
-        let mut metadata: Option<UploadMetadata> = None;
-        let mut total_bytes = 0u64;
-        let mut hasher = sha2::Sha256::new();
-
-        let mut my_file = MyFile {
-            file: fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open("test")
-                .await
-                .map_err(|e| Status::internal(e.to_string()))?,
-            file_path: "test".to_string(),
-        };
-
-        while let Some(chunk) = stream.message().await? {
-            match chunk.payload {
-                Some(upload_chunk::Payload::Metadata(m)) => {
-                    tracing::info!(name = %m.name, size = m.size, "Upload started");
-                    metadata = Some(m.clone());
-
-                    let safe_name = Path::new(&m.name)
-                        .file_name()
-                        .ok_or(Status::internal("Can't créate file"))?
-                        .to_string_lossy()
-                        .into_owned();
-
-                    let file_path = Path::new("server_files").join(&safe_name);
-
-                    let _ = fs::remove_file(&my_file.file_path).await;
-                    // Allow overwriting by using File::create with truncate
-                    let file_disc = fs::OpenOptions::new()
-                        .write(true)
-                        .create(true)
-                        .truncate(true)
-                        .open(&file_path)
-                        .await
-                        .map_err(|e| Status::internal(e.to_string()))?;
-
-                    my_file = MyFile {
-                        file: file_disc,
-                        file_path: file_path.to_string_lossy().to_string(),
-                    }
-                }
-
-                Some(upload_chunk::Payload::Data(data)) => {
-                    if metadata.is_none() {
-                        let _ = fs::remove_file(my_file.file_path).await;
-                        return Err(Status::data_loss("Metada not found"));
-                    }
-                    use sha2::Digest;
-                    hasher.update(&data);
-                    total_bytes += data.len() as u64;
-
-                    if total_bytes > self.max_upload_bytes {
-                        let _ = fs::remove_file(my_file.file_path).await;
-                        return Err(Status::out_of_range("Data too long"));
-                    }
-
-                    my_file
-                        .file
-                        .write_all(&data)
-                        .await
-                        .map_err(|e| Status::internal(e.to_string()))?;
-                }
-                None => {}
-            }
-        }
-
-        let metadata = metadata.ok_or_else(|| Status::data_loss("Metadata manquante"))?;
-
-        let sha256 = hex::encode(hasher.finalize());
-        if !metadata.sha256.is_empty() && metadata.sha256 != sha256 {
-            let _ = fs::remove_file(&my_file.file_path).await;
-            return Err(Status::data_loss("SHA-256 invalide"));
-        }
-
-        if metadata.size != total_bytes as i64 {
-            let _ = fs::remove_file(&my_file.file_path).await;
-            return Err(Status::data_loss("invalid size"));
-        }
-
-        let res = insert_file(
-            self.pool.clone(),
-            metadata.name,
-            metadata.size,
-            sha256.clone(),
-            my_file.file_path,
-            user_id as i32,
-        )
-        .await
-        .map_err(|error| Status::internal(error.to_string()))?;
-
-        tracing::info!(octets = total_bytes, sha256 = sha256, "Upload done");
-
-        tokio::spawn({
-            let event = FileEvent::Uploaded {
-                file_info: res.clone(),
-                user_id,
-                uploaded_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            };
-            let transaction = self.transaction.clone();
-            async move {
-                if let Err(e) = transaction.push(event).await {
-                    tracing::error!(err = %e, "Kafka publish error");
-                }
-            }
-        });
-
-        Ok(Response::new(UploadResponse {
-            id: res.id as i64,
-            sha256: res.sha256,
-            status: 2,
-            message: "File uploaded!!!".to_string(),
-            name: res.name,
-        }))
-    }
-
-    async fn login(
-        &self,
-        request: Request<LoginRequest>,
-    ) -> Result<Response<LoginResponse>, Status> {
-        let req = request.into_inner();
-        tracing::info!("Login");
-
-        let user = check_user(self.pool.clone(), req.email, req.password)
-            .await
-            .map_err(|error| Status::internal(error.to_string()))?;
-
-        let token = generate_token(user.id as i64, &self.jwt_secret.to_string())
-            .map_err(|error| Status::internal(error.to_string()))?;
-
-        tokio::spawn({
-            let event = FileEvent::Logged {
-                user_id: user.id as i64,
-                logged_in_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            };
-            let transaction = self.transaction.clone();
-            async move {
-                if let Err(e) = transaction.push(event).await {
-                    tracing::error!(err = %e, "Kafka publish error");
-                }
-            }
-        });
-
-        Ok(Response::new(LoginResponse { token }))
-    }
-
-    async fn register(
-        &self,
-        request: Request<RegisterRequest>,
-    ) -> Result<Response<RegisterResponse>, Status> {
-        let req = request.into_inner();
-        tracing::info!("Registering");
-
-        let hash_pwd = bcrypt::hash(req.password, bcrypt::DEFAULT_COST)
-            .map_err(|error| Status::internal(error.to_string()))?;
-
-        new_user(
-            self.pool.clone(),
-            req.username,
-            req.fullname,
-            req.email,
-            hash_pwd,
-        )
-        .await
-        .map_err(|error| Status::internal(error.to_string()))?;
-
-        Ok(Response::new(RegisterResponse { status: 2 }))
-    }
-
-    type DownloadStream =
-        Pin<Box<dyn tokio_stream::Stream<Item = Result<DataChunk, Status>> + Send>>;
-
-    async fn download(
-        &self,
-        request: Request<DownloadRequest>,
-    ) -> Result<Response<Self::DownloadStream>, Status> {
-        let claims = authenticate_request(&request, &self.jwt_secret).map_err(|error| *error)?;
-        let user_id = claims.sub;
-
-        let req = request.into_inner();
-        tracing::info!(user_id = user_id, "Files listing");
-
-        let file_id = req.file_id;
-
-        let cached_file = if let Some(cache) = &self.cache {
-            match cache.get(file_id).await {
-                Ok(file) => file.filter(|file| cache_matches_request(file, file_id, user_id)),
-                Err(error) => {
-                    tracing::warn!(%error, file_id, "Redis lookup failed; falling back to PostgreSQL");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let mut file_info = match cached_file {
-            Some(file) => file,
-            None => get_file(self.pool.clone(), user_id as i32, file_id as i32)
-                .await
-                .map_err(|error| Status::internal(error.to_string()))?,
-        };
-
-        file_info.nb_downloads =
-            update_nb_download(self.pool.clone(), user_id as i32, file_id as i32)
-                .await
-                .map_err(|error| Status::internal(error.to_string()))?;
-
-        let event = FileEvent::Downloaded {
-            user_id,
-            file_id,
-            file_info: Some(file_info.clone()),
-            downloaded_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-        };
-
-        let stream = async_stream::try_stream! {
-            let mut file = tokio::fs::File::open(
-                file_info.file_path
-            ).await.map_err(|e| Status::not_found(e.to_string()))?;
-
-            let mut buf = vec![0u8; 64 * 1024];
-            let mut offset = 0i64;
-
-            loop {
-                let n = file.read(&mut buf).await
-                    .map_err(|e| Status::internal(e.to_string()))?;
-
-                if n == 0 { break; }
-                yield DataChunk {
-                    data: buf[..n].to_vec(),
-                    offset,
-                    last: false,
-                };
-                offset += n as i64;
-            }
-
-            yield DataChunk { data: vec![], offset, last: true };
-
-        };
-
-        tokio::spawn({
-            let transaction = self.transaction.clone();
-            async move {
-                if let Err(e) = transaction.push(event).await {
-                    tracing::error!(err = %e, "Kafka publish error");
-                }
-            }
-        });
-
-        Ok(Response::new(Box::pin(stream)))
-    }
+    tracing::info!("[SHUTDOWN]: Server arrêté, fin du programme");
+    Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cached_file_must_match_requested_file_and_user() {
-        let mut file = crate::db::File {
-            id: 12,
-            name: "test".into(),
-            size: 0,
-            created_at: chrono::Utc::now(),
-            user_id: Some(34),
-            file_path: "test".into(),
-            sha256: String::new(),
-            nb_downloads: 0,
-        };
-
-        assert!(cache_matches_request(&file, 12, 34));
-        assert!(!cache_matches_request(&file, 13, 34));
-        assert!(!cache_matches_request(&file, 12, 35));
-        assert!(!cache_matches_request(&file, 12, 34 + (1_i64 << 32)));
-        file.user_id = None;
-        assert!(!cache_matches_request(&file, 12, 34));
+fn configure_tls(tls_config: ServerTlsConfig) -> Result<tonic::transport::Server, String> {
+    if rustls::crypto::CryptoProvider::get_default().is_none()
+        && rustls::crypto::ring::default_provider()
+            .install_default()
+            .is_err()
+        && rustls::crypto::CryptoProvider::get_default().is_none()
+    {
+        return Err("Failed to configure the Rustls crypto provider".to_string());
     }
+
+    tonic::transport::Server::builder()
+        .tls_config(tls_config)
+        .map_err(|e| e.to_string())
 }

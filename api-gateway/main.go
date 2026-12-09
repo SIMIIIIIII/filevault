@@ -2,24 +2,25 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"flag"
 	"fmt"
 	"net"
 	"os"
 	"strings"
 
-	filevault "github.com/SIMIIIII/api-gateway/internal/grpc"
-	handlers "github.com/SIMIIIII/api-gateway/internal/handlers"
+	"github.com/SIMIIIII/api-gateway/internal/handlers"
 )
 
 func main() {
 	host := flag.String("host", "localhost", "Le host")
-	port := flag.String("port", "8080", "le port")
+	port := flag.String("port", "8081", "le port")
+	transfertMode := flag.String("t", "grpc", "transfert mode")
 	flag.Parse()
 
 	addr := net.JoinHostPort(*host, *port)
 
-	client, err := filevault.Connect(addr, "../pki/ca/ca.crt")
+	client, err := handlers.CreateClient(*transfertMode, addr)
 	if err != nil {
 		fmt.Print("Error: ", err)
 		os.Exit(1)
@@ -37,9 +38,41 @@ func main() {
 		case "exit":
 			os.Exit(0)
 		case "login":
+			if _, err := client.GetToken(); err == nil {
+				if _, err := client.LoginWithToken(context.Background()); err == nil {
+					fmt.Println("LOGGED IN")
+					continue
+				} else {
+					fmt.Println("Token login failed, falling back to credentials:", err)
+					if *transfertMode == "tcp" {
+						token, errToken := client.GetToken()
+						client, err = handlers.CreateClient(*transfertMode, addr)
+						if err != nil {
+							fmt.Println("Error reconnecting:", err)
+							continue
+						}
+						if errToken == nil {
+							client.SetToken(token)
+							client.LoginWithToken(context.Background())
+						}
+					}
+				}
+			}
+
 			err := handlers.Login(reader, client)
 			if err != nil {
 				fmt.Println("Error:", err)
+				if *transfertMode == "tcp" {
+					token, errToken := client.GetToken()
+					client, err = handlers.CreateClient(*transfertMode, addr)
+					if err != nil {
+						fmt.Println("Error reconnecting:", err)
+					}
+					if errToken == nil {
+						client.SetToken(token)
+						client.LoginWithToken(context.Background())
+					}
+				}
 				continue
 			}
 			fmt.Println("LOGGED IN")
@@ -48,6 +81,18 @@ func main() {
 			err := handlers.Register(reader, client)
 			if err != nil {
 				fmt.Println("Error:", err)
+				if *transfertMode == "tcp" {
+					token, errToken := client.GetToken()
+					client, err = handlers.CreateClient(*transfertMode, addr)
+					if err != nil {
+						fmt.Println("Error reconnecting:", err)
+						continue
+					}
+					if errToken == nil {
+						client.SetToken(token)
+						client.LoginWithToken(context.Background())
+					}
+				}
 				continue
 			}
 			fmt.Println("Registration successful!")
@@ -56,6 +101,19 @@ func main() {
 			err := handlers.List(reader, client)
 			if err != nil {
 				fmt.Println("Error:", err)
+				if *transfertMode == "tcp" {
+					token, errToken := client.GetToken()
+					client, err = handlers.CreateClient(*transfertMode, addr)
+					if err != nil {
+						fmt.Println("Error reconnecting:", err)
+						continue
+					}
+
+					if errToken == nil {
+						client.SetToken(token)
+						client.LoginWithToken(context.Background())
+					}
+				}
 				continue
 			}
 
@@ -63,13 +121,37 @@ func main() {
 			err := handlers.Upload(reader, client)
 			if err != nil {
 				fmt.Println("Error:", err)
-				continue
+				if *transfertMode == "tcp" {
+					token, errToken := client.GetToken()
+					client, err = handlers.CreateClient(*transfertMode, addr)
+					if err != nil {
+						fmt.Println("Error reconnecting:", err)
+						continue
+					}
+					if errToken == nil {
+						client.SetToken(token)
+						client.LoginWithToken(context.Background())
+					}
+				}
 			}
 
 		case "download":
 			err := handlers.Download(reader, client)
 			if err != nil {
 				fmt.Println("Error:", err)
+				if *transfertMode == "tcp" {
+					token, errToken := client.GetToken()
+					client, err = handlers.CreateClient(*transfertMode, addr)
+					if err != nil {
+						fmt.Println("Error reconnecting:", err)
+						continue
+					}
+					if errToken == nil {
+						fmt.Println("ici j'ajoute le token: ")
+						client.SetToken(token)
+						client.LoginWithToken(context.Background())
+					}
+				}
 				continue
 			}
 
@@ -77,13 +159,57 @@ func main() {
 			err := handlers.Delete(reader, client)
 			if err != nil {
 				fmt.Println("Error:", err)
+				if *transfertMode == "tcp" {
+					token, errToken := client.GetToken()
+					client, err = handlers.CreateClient(*transfertMode, addr)
+					if err != nil {
+						fmt.Println("Error reconnecting:", err)
+						continue
+					}
+					if errToken == nil {
+						client.SetToken(token)
+						client.LoginWithToken(context.Background())
+					}
+				}
 				continue
 			}
+
+		case "health":
+			msg, err := client.Healthy(context.Background())
+			if err != nil {
+				fmt.Println("Server not healthy")
+				if *transfertMode == "tcp" {
+					token, errToken := client.GetToken()
+					client, err = handlers.CreateClient(*transfertMode, addr)
+					if err != nil {
+						fmt.Println("Error reconnecting:", err)
+						continue
+					}
+					if errToken == nil {
+						client.SetToken(token)
+						client.LoginWithToken(context.Background())
+					}
+				}
+				continue
+			}
+			fmt.Println(msg)
 
 		case "get token":
 			token, err := client.GetToken()
 			if err != nil {
 				fmt.Println("No token, please log in")
+				if *transfertMode == "tcp" {
+					token, errToken := client.GetToken()
+					client, err = handlers.CreateClient(*transfertMode, addr)
+					if err != nil {
+						fmt.Println("Error reconnecting:", err)
+						continue
+					}
+					if errToken == nil {
+						client.SetToken(token)
+						client.LoginWithToken(context.Background())
+					}
+				}
 				continue
 			}
 			fmt.Println("TOKEN = ", token)

@@ -162,6 +162,17 @@ curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/insta
 
 ## Quick start
 
+The gRPC, Axum and TCP modes all use Kafka (topic `file-events`, consumer group
+`filevault-group`) and Redis with a one-hour cache TTL. `KAFKA_BROKERS` and
+`REDIS_URL` default to `localhost:9094` and `redis://127.0.0.1:6379/`;
+Docker Compose sets the corresponding container addresses. Login, upload, download
+and delete publish events asynchronously; the consumer records history and
+updates or invalidates cached file metadata. If Redis is unavailable at
+startup, the server continues without the cache.
+
+For authenticated TCP operations, send a login or register request followed by
+file requests on the same connection. Closing the connection ends the session.
+
 1. Create a `.env` file in the project root.
 2. Start PostgreSQL.
 3. Run the migrations.
@@ -236,6 +247,13 @@ make run-api HOST=localhost PORT=9001
 ### API Gateway (Go) targets
 
 The API Gateway is a Go service located in [api-gateway/](api-gateway). The following targets manage the Go build and development workflow:
+
+The gRPC and TCP clients require mTLS: when run from `api-gateway/`, they load
+`../pki/ca/ca.crt` and `../pki/client/client.crt` / `client.key`. The client
+certificate must be signed by the CA trusted by the server, and the server
+certificate must be valid for `localhost`. The `generate_pki.sh` script creates
+these files, but replaces any existing PKI material; do not run it if that
+material must be preserved.
 
 - `make gateway-build` — build api-gateway binary (cd api-gateway && go build)
 - `make gateway-run` — run api-gateway (cd api-gateway && go run .)
@@ -348,6 +366,12 @@ Authorization: Bearer <token>
 ```
 
 The token is returned by `/auth/login`.
+
+The Axum API allows up to 100 requests per peer IP address in any rolling
+60-second window, returning HTTP 429 when the limit is exceeded. The limit is
+maintained in memory per server instance. Behind a reverse proxy, the peer IP
+is the proxy's address, so clients share its limit; forwarded headers are not
+trusted.
 
 ## Using the CLI
 

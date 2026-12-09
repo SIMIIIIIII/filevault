@@ -7,11 +7,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
-
-	filevault "github.com/SIMIIIII/api-gateway/internal/grpc"
 )
 
-func Login(reader *bufio.Reader, client *filevault.ClientFileVault) error {
+func Login(reader *bufio.Reader, client *Client) error {
 	fmt.Print("email> ")
 	email, _ := reader.ReadString('\n')
 	email = strings.TrimSpace(email)
@@ -20,21 +18,18 @@ func Login(reader *bufio.Reader, client *filevault.ClientFileVault) error {
 	password, _ := reader.ReadString('\n')
 	password = strings.TrimSpace(password)
 
-	err := client.Login(context.Background(), email, password)
+	token, err := client.Login(context.Background(), email, password)
 	if err != nil {
 		return err
 	}
 
-	token, _ := client.GetToken()
-	fmt.Println("TOKEN = ", token)
+	client.token = token
+	fmt.Println("TOKEN = ", client.token)
+
 	return nil
 }
 
-func Logout(reader *bufio.Reader, client *filevault.ClientFileVault) {
-	client.InvalidateToken()
-}
-
-func Register(reader *bufio.Reader, client *filevault.ClientFileVault) error {
+func Register(reader *bufio.Reader, client *Client) error {
 	fmt.Print("username> ")
 	username, _ := reader.ReadString('\n')
 	username = strings.TrimSpace(username)
@@ -54,7 +49,7 @@ func Register(reader *bufio.Reader, client *filevault.ClientFileVault) error {
 	return client.Register(context.Background(), username, fullname, email, password)
 }
 
-func List(reader *bufio.Reader, client *filevault.ClientFileVault) error {
+func List(reader *bufio.Reader, client *Client) error {
 	fmt.Print("page (default 1)> ")
 	pageStr, _ := reader.ReadString('\n')
 	pageStr = strings.TrimSpace(pageStr)
@@ -90,7 +85,7 @@ func List(reader *bufio.Reader, client *filevault.ClientFileVault) error {
 	return nil
 }
 
-func Upload(reader *bufio.Reader, client *filevault.ClientFileVault) error {
+func Upload(reader *bufio.Reader, client *Client) error {
 	fmt.Print("file path> ")
 	filePath, _ := reader.ReadString('\n')
 	filePath = strings.TrimSpace(filePath)
@@ -109,7 +104,7 @@ func Upload(reader *bufio.Reader, client *filevault.ClientFileVault) error {
 	return nil
 }
 
-func Delete(reader *bufio.Reader, client *filevault.ClientFileVault) error {
+func Delete(reader *bufio.Reader, client *Client) error {
 	fmt.Print("file id> ")
 	fileIDStr, _ := reader.ReadString('\n')
 	fileIDStr = strings.TrimSpace(fileIDStr)
@@ -128,7 +123,7 @@ func Delete(reader *bufio.Reader, client *filevault.ClientFileVault) error {
 	return nil
 }
 
-func Download(reader *bufio.Reader, client *filevault.ClientFileVault) error {
+func Download(reader *bufio.Reader, client *Client) error {
 	fmt.Print("file id> ")
 	fileIDStr, _ := reader.ReadString('\n')
 	fileIDStr = strings.TrimSpace(fileIDStr)

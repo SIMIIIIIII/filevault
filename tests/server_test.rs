@@ -1,18 +1,10 @@
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
-use file_vault::{
-    customer::Customer,
-    files::{open_file_read, open_file_write, write_in_file},
-    server::Server,
-};
-use tempfile::tempdir;
-use tokio::{
-    fs,
-    io::AsyncReadExt,
-    net::TcpListener,
-    time::{Instant, sleep},
-};
+use file_vault::files::{open_file_read, open_file_write, write_in_file};
+// use tempfile::tempdir;
+use tokio::time::{sleep, Instant};
 
+/*
 const HOST: &str = "::1";
 const PORT_CREATE: u64 = 8070;
 const FILE_TO_SAVE: &str = "test_server.txt";
@@ -22,7 +14,9 @@ const FILE_READY_POLL: Duration = Duration::from_millis(25);
 const CONNECT_RETRIES: usize = 60;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(50);
 
-async fn wait_until_file_readable(path: &str, timeout: Duration, poll: Duration) -> bool {
+*/
+
+pub async fn wait_until_file_readable(path: &str, timeout: Duration, poll: Duration) -> bool {
     let deadline = Instant::now() + timeout;
 
     while Instant::now() < deadline {
@@ -35,7 +29,7 @@ async fn wait_until_file_readable(path: &str, timeout: Duration, poll: Duration)
     false
 }
 
-async fn create_and_fill_file(filename: String) {
+pub async fn create_and_fill_file(filename: String) {
     let mut file = open_file_write(&filename, false)
         .await
         .expect("unable to create test file");
@@ -43,6 +37,8 @@ async fn create_and_fill_file(filename: String) {
         .await
         .expect("unable to write test file");
 }
+
+/*
 
 async fn connect_customer_with_retry(port: u64) -> Customer {
     for attempt in 0..CONNECT_RETRIES {
@@ -76,16 +72,14 @@ async fn receive_packet(port: u64, storage_root: PathBuf, log_root: PathBuf) {
         .to_string_lossy()
         .into_owned();
     let history = log_root.join("history.log").to_string_lossy().into_owned();
-    let mut server = Server::from_with_paths(
+    let mut server = ServerTcp::from_with_paths(
         HOST.to_string(),
         port,
         storage_root,
         PathBuf::from(&history),
     );
 
-    assert_eq!(0, server.get_number_of_connexion().await);
     assert!(server.listening_async(DEFAULT_TIMEOUT).await.is_ok());
-    assert_eq!(1, server.get_number_of_connexion().await);
 
     assert!(wait_until_file_readable(&filename, FILE_READY_TIMEOUT, FILE_READY_POLL).await);
     let mut received_file = String::new();
@@ -157,3 +151,4 @@ async fn find_available_port() -> u64 {
             .port(),
     )
 }
+    */

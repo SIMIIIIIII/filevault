@@ -1,125 +1,76 @@
-use std::{env, path::PathBuf, time::Duration};
+use std::{env, sync::Arc};
 
 use file_vault::{
-    api,
+    app_state::AppState,
+    axum::server::run_axum_server,
     cli_helpers::{
-        ExecutionMode, RuntimeMode, ensure_runtime_directories, get_history_test, map_error,
-        parse_host_port, parse_host_port_with_first, parse_runtime_mode, run_get_mode,
-        run_legacy_mode, runtime_directories, usage,
+        ensure_runtime_directories, parse_args, runtime_directories, usage, ExecutionMode,
     },
-    db,
-    grpc::run,
-    server::Server,
+    db::FilevaultDB,
+    grpc::server::run_grpc_server,
+    tcp::server::run_tcp_server,
 };
-
-const LISTENER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+use tokio::sync::Semaphore;
 
 #[tokio::main]
 async fn main() {
     if let Err(error) = run().await {
         eprintln!("[ERROR]: {error}");
+        eprintln!("{}", usage());
         std::process::exit(1);
     }
 }
 
 async fn run() -> Result<(), String> {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    let (runtime_mode, execution_mode, args) = parse_runtime_mode(args);
+    let (runtime_mode, execution_mode, addres) = parse_args(args)?;
     ensure_runtime_directories(runtime_mode).await?;
 
-    // If --grpc flag is used, skip subcommand parsing and go directly to grpc mode
-    if execution_mode == ExecutionMode::Grpc {
-        let (host, port) = parse_host_port(args)?;
-        let pool = db::connexion_db(None).await.map_err(|e| {
-            map_error(file_vault::files_vault_errors::FileVaultError::DatabaseError(e.to_string()))
-        })?;
+    let jwt_secret = env::var("JWT_SECRET").map_err(|_| "JWT_SECRET wasn't defined".to_string())?;
 
-        let jwt_secret =
-            env::var("JWT_SECRET").map_err(|_| "JWT_SECRET wasn't defined".to_string())?;
+    let salt: u32 = env::var("SALT")
+        .map_err(|_| "SALT wasn't defined".to_string())?
+        .parse()
+        .unwrap();
 
-        return run::run(pool, host, port, jwt_secret, runtime_mode).await;
-    }
+    let permits = Arc::new(Semaphore::new(64));
+    let (log_root, storage_root) = runtime_directories(runtime_mode);
 
-    let mut args = args.into_iter();
-    let first = args.next().ok_or_else(usage)?;
+    let (kafka_producer, cache) = file_vault::kafka::runtime::start(runtime_mode)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    match first.as_str() {
-        "api" => {
-            let (host, port) = parse_host_port(args.collect())?;
-            let pool = db::connexion_db(None).await.map_err(|e| {
-                map_error(
-                    file_vault::files_vault_errors::FileVaultError::DatabaseError(e.to_string()),
-                )
-            })?;
-            let jwt_secret =
-                env::var("JWT_SECRET").map_err(|_| "JWT_SECRET wasn't defined".to_string())?;
-            api::run(host, port, pool, jwt_secret).await.map_err(|e| {
-                map_error(
-                    file_vault::files_vault_errors::FileVaultError::ConnectionError(e.to_string()),
-                )
-            })
-        }
+    let filevault_db = FilevaultDB::from(runtime_mode)
+        .await
+        .map_err(|e| e.to_string())?;
 
-        "grpc" => {
-            let (host, port) = parse_host_port(args.collect())?;
-            let pool = db::connexion_db(None).await.map_err(|e| {
-                map_error(
-                    file_vault::files_vault_errors::FileVaultError::DatabaseError(e.to_string()),
-                )
-            })?;
+    let listener_producer = kafka_producer.clone();
 
-            let jwt_secret =
-                env::var("JWT_SECRET").map_err(|_| "JWT_SECRET wasn't defined".to_string())?;
+    let app_state = AppState {
+        filevault_db,
+        kafka_producer,
+        jwt_secret,
+        salt,
+        cache,
+        log_root,
+        storage_root,
+        runtime_mode,
+        host: addres.host,
+        max_upload_bytes: 100 * 1024 * 1024,
+        port: addres.port,
+        permits,
+    };
 
-            run::run(pool, host, port, jwt_secret, runtime_mode).await?;
+    let app_state_copy = app_state.clone();
+    tokio::spawn(async move {
+        tracing::info!("[KAFKA]: Producer started");
+        listener_producer.listen(app_state_copy).await;
+        tracing::info!("[KAFKA]: Consumer stopped");
+    });
 
-            Ok(())
-        }
-
-        "server" => {
-            let (host, port) = parse_host_port(args.collect())?;
-
-            let mut server = if runtime_mode == RuntimeMode::Production {
-                Server::from(host, port)
-            } else {
-                let (storage_root, log_root) = runtime_directories(RuntimeMode::Test);
-                Server::from_with_paths(
-                    host,
-                    port,
-                    storage_root,
-                    PathBuf::from(get_history_test(log_root)),
-                )
-            };
-
-            server
-                .listening_async(LISTENER_TIMEOUT)
-                .await
-                .map_err(map_error)?;
-            Ok(())
-        }
-        "filevault" | "customer" => {
-            run_legacy_mode(
-                args.collect(),
-                if runtime_mode == RuntimeMode::Production {
-                    None
-                } else {
-                    Some(runtime_mode)
-                },
-            )
-            .await
-        }
-        _ => {
-            let (host, port) = parse_host_port_with_first(first, args.collect())?;
-            run_get_mode(
-                host,
-                port,
-                if runtime_mode == RuntimeMode::Production {
-                    None
-                } else {
-                    Some(runtime_mode)
-                },
-            )
-            .await
-        }
+    match execution_mode {
+        ExecutionMode::Default | ExecutionMode::Grpc => run_grpc_server(app_state).await,
+        ExecutionMode::Axum => run_axum_server(app_state).await.map_err(|e| e.to_string()),
+        ExecutionMode::Tcp => run_tcp_server(app_state).await.map_err(|e| e.to_string()),
     }
 }

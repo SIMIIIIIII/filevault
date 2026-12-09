@@ -42,17 +42,31 @@ message UploadChunk {oneof payload { UploadMetadata metadata = 1; bytes data = 2
 message UploadResponse { int64 id = 1; string sha256 = 2; Status status = 3; string message= 4; string name = 5;}
 
 message DownloadRequest { int64 file_id = 1; int64 offset = 2; int64 length = 3;}
+message DownloadResponse {Status status = 1; string message = 2; UploadMetadata metadata = 3;}
 
 message DataChunk { bytes data = 1; int64 offset = 2;bool last = 3;}
 
 message ListRequest { int32 page = 1; int32 limit = 2; }
-message ListResponse { repeated File files = 1; int32 total = 2; }
+message ListResponse {
+    Status status = 1;
+    string message = 2;
+    repeated File files = 3;
+    int32 total = 4;
+}
 
 message DeleteRequest { int64 id = 1; }
-message DeleteResponse { bool succes = 1; }
+message DeleteResponse { 
+    Status status = 1;
+    string message = 2;
+    int64 id = 3;
+}
 
 message LoginRequest { string email = 1; string password = 2; }
-message LoginResponse { string token = 1; }
+message LoginResponse {
+    Status status = 1;
+    string message = 2;
+    string token = 3;
+}
 
 message RegisterRequest {
     string fullname = 2;
@@ -61,7 +75,38 @@ message RegisterRequest {
     string email = 5;
 }
 
-message RegisterResponse { Status status = 3;} 
+message RegisterResponse {
+    Status status = 1;
+    string message = 2;
+    string token = 3;
+}
+
+message RequestTypeResponse {
+    Status status = 1;
+    string message = 2;
+}
+
+enum RequestListTcp {
+    HEALTHY = 0;
+    LIST = 1;
+    DELETE = 2;
+    UPLOAD = 3;
+    DOWNLOAD = 4;
+    LOGIN = 5;
+    REGISTER = 6;
+    LOGIN_WITH_TOKEN = 7;
+}
+
+message LogWithTokenRequest {
+    string token = 1;
+}
+
+message HealthyResponse {
+    Status status = 1;
+    string message = 2;
+}
+
+message HealthyRequest {}
 
 // Service 
 service FileVault {
@@ -71,4 +116,6 @@ service FileVault {
     rpc Download(DownloadRequest) returns (stream DataChunk);
     rpc Login(LoginRequest) returns (LoginResponse);
     rpc Register(RegisterRequest) returns (RegisterResponse);
+    rpc Healthy(HealthyRequest) returns (HealthyResponse);
+    rpc LogWithToken(LogWithTokenRequest) returns (LoginResponse);
 }

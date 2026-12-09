@@ -7,7 +7,7 @@ use rdkafka::{
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-use crate::{db::File, kafka::handlers::Transaction};
+use crate::{app_state::AppState, db::File, kafka::runtime::publish_event};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -69,12 +69,7 @@ impl KafkaProducer {
         })
     }
 
-    pub async fn publier(
-        &self,
-        event: &FileEvent,
-        transaction: &Transaction,
-    ) -> anyhow::Result<()> {
-        // Clé = user_id pour garantir l"ordre par utilisateur
+    pub async fn publier(&self, event: &FileEvent) -> anyhow::Result<()> {
         let cle = match event {
             FileEvent::Uploaded { user_id, .. } => user_id.to_string(),
             FileEvent::Downloaded { user_id, .. } => user_id.to_string(),
@@ -87,18 +82,39 @@ impl KafkaProducer {
 
         let record = FutureRecord::to(&self.topic).key(&cle).payload(&payload);
 
-        // Attendre l"ACK du broker (acks=all)
-        if self
-            .producer
+        self.producer
             .send(record, Timeout::After(Duration::from_secs(10)))
             .await
-            .is_err()
-        {
-            let mut outbox_lock = transaction.outbox.lock().unwrap();
-            outbox_lock.push((*event).clone());
-        }
+            .map_err(|(error, _message)| error)?;
 
-        tracing::info!(event = ?event, cle = %cle, "Événement publié dans Kafka");
         Ok(())
+    }
+
+    pub async fn listen(&self, app_state: AppState) {
+        let mut attempt = 0;
+
+        loop {
+            match publish_event(app_state.clone()).await {
+                Ok(_) => {
+                    attempt = 0;
+                    tracing::info!("[KAFKA]: producer put in sleep {}s after sucess", 60);
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    tracing::info!("[KAFKA]: producer listnening");
+                }
+                Err(e) => {
+                    if attempt < 3 {
+                        attempt += 1;
+                    }
+
+                    tracing::error!(%e, "Erreur du listener");
+                    tracing::info!(
+                        "[KAFKA]: producer put in sleep {}s after failed",
+                        100 << attempt
+                    );
+                    tokio::time::sleep(Duration::from_millis(100 << attempt)).await;
+                    tracing::info!("[KAFKA]: producer listnening");
+                }
+            }
+        }
     }
 }
