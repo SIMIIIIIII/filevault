@@ -1,28 +1,32 @@
-FROM rust:latest AS builder
+FROM rust:1.89-slim AS builder
 WORKDIR /app
+ENV PROTOC=/usr/bin/protoc
 ENV SQLX_OFFLINE=true
 RUN apt-get update && apt-get install -y --no-install-recommends \
 	protobuf-compiler \
 	cmake \
 	libcurl4-openssl-dev \
 	libsasl2-dev \
+	build-essential \
+	pkg-config \
 	&& rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
-COPY .sqlx ./.sqlx
 COPY build.rs ./build.rs
 COPY proto ./proto
-RUN mkdir src && echo "fn main() {}" > src/main.rs
-RUN cargo build --release || true
+COPY pki ./pki
+COPY .sqlx ./.sqlx
 COPY src ./src
-COPY benches ./benches
-COPY filevault-cli ./filevault-cli
 RUN cargo build --release
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install netcat-openbsd -y --no-install-recommends \
-ca-certificates && rm -rf /var/lib/apt/lists/*
+FROM debian:trixie-slim
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
+	apt-get install -y --no-install-recommends netcat-openbsd ca-certificates && \
+	rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=builder /app/target/release/file_vault ./grpc
+COPY --chown=root:root --from=builder /app/target/release/file_vault ./file_vault-grpc
+COPY --chown=root:root pki ./pki
+RUN find ./pki -type f -exec chmod 644 {} \; && find ./pki -type d -exec chmod 755 {} \;
 RUN mkdir -p /app/server_files
 RUN mkdir -p /app/log_files
-EXPOSE 8083
-ENTRYPOINT ["./grpc"]
+EXPOSE 8081
+ENTRYPOINT ["./file_vault-grpc"]
+CMD ["--grpc", "--host", "0.0.0.0", "--port", "8081"]

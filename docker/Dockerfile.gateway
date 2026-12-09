@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 RUN apk add --no-cache git protobuf-dev
 
@@ -22,7 +22,8 @@ RUN apk add --no-cache ca-certificates netcat-openbsd
 WORKDIR /app
 
 COPY --from=builder /app/filedrop .
-COPY pki /app/pki
+COPY --chown=root:root pki /app/pki
+RUN find /app/pki -type f -exec chmod 644 {} \; && find /app/pki -type d -exec chmod 755 {} \;
 
 EXPOSE 8086
 

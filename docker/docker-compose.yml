@@ -1,9 +1,9 @@
 services:
-  server:
+  tcp:
     build:
       context: ..
-      dockerfile: docker/Dockerfile.server
-    container_name: filevault-server
+      dockerfile: docker/Dockerfile.tcp
+    container_name: filevault-tcp
     ports:
       - "8080:8080"
     volumes:
@@ -11,47 +11,60 @@ services:
       - log_files:/app/log_files
     environment:
       DATABASE_URL: postgresql://filevault:${DB_PASSWORD:-changeme}@db:5432/filevault
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
+      SALT: ${SALT:-12345}
+      KAFKA_BROKERS: kafka:9092
+      REDIS_URL: redis://redis:6379/
     depends_on:
       db:
         condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
       - filevault-net
-    command: ["::", "8080"]
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "nc -z localhost 8080 || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 3
-      start_period: 5s
+      start_period: 30s
 
-  api:
+  axum:
     build:
       context: ..
-      dockerfile: docker/Dockerfile.api
-    container_name: filevault-api
+      dockerfile: docker/Dockerfile.axum
+    container_name: filevault-axum
     ports:
-      - "8081:8081"
+      - "8082:8082"
     volumes:
       - server_files:/app/server_files
       - log_files:/app/log_files
-      - ./pki:/app/pki:ro
+      - ../pki:/app/pki:ro,z
     environment:
       DATABASE_URL: postgresql://filevault:${DB_PASSWORD:-changeme}@db:5432/filevault
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
+      SALT: ${SALT:-12345}
+      KAFKA_BROKERS: kafka:9092
+      REDIS_URL: redis://redis:6379/
     depends_on:
       db:
         condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
       - filevault-net
-    command: ["api", "::", "8081"]
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 8081 || exit 1"]
+      test: ["CMD-SHELL", "nc -z localhost 8082 || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 3
-      start_period: 5s
+      start_period: 30s
 
   grpc:
     build:
@@ -59,81 +72,32 @@ services:
       dockerfile: docker/Dockerfile.grpc
     container_name: filevault-grpc
     ports:
-      - "8083:8083"
+      - "8081:8081"
     volumes:
       - server_files:/app/server_files
       - log_files:/app/log_files
     environment:
       DATABASE_URL: postgresql://filevault:${DB_PASSWORD:-changeme}@db:5432/filevault
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
+      SALT: ${SALT:-12345}
+      KAFKA_BROKERS: kafka:9092
+      REDIS_URL: redis://redis:6379/
     depends_on:
       db:
         condition: service_healthy
-    networks:
-      - filevault-net
-    command: ["grpc", "::", "8083"]
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 8083 || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
-
-  customer:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.customer
-    depends_on:
-      - server
-    networks:
-      - filevault-net
-    command: ["server", "8080", "send","--filename", "README.md",]
-    healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 8080 || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
-
-  cli:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.cli
-    depends_on:
-      - api
-    networks:
-      - filevault-net
-    command: ["list",]
-    healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 8080 || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
-
-  gateway:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.gateway
-    container_name: filevault-gateway
-    ports:
-      - "8086:8086"
-    volumes:
-      - ./pki:/app/pki:ro
-    depends_on:
-      grpc:
+      kafka:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - filevault-net
-    command: ["-host", "0.0.0.0", "-port", "8086"]
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 8086 || exit 1"]
+      test: ["CMD-SHELL", "nc -z localhost 8081 || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 3
-      start_period: 5s
+      start_period: 30s
 
   db:
     image: postgres:16
@@ -154,6 +118,54 @@ services:
       timeout: 3s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: filevault-redis
+    ports: ['6379:6379']
+    volumes: ['redis-data:/data']
+    command: >
+      redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --save 900 1
+      --save 300 10
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      retries: 5
+    networks:
+      - filevault-net
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: filevault-kafka
+    ports:
+      - '9092:9092'
+      - '9094:9094'
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks:
+      - filevault-net
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092"]
+      interval: 5s
+      timeout: 10s
+      retries: 5
+
 networks:
     filevault-net:
       driver: bridge
@@ -161,3 +173,5 @@ volumes:
   server_files:
   log_files:
   db_data:
+  redis-data:
+  kafka-data:
