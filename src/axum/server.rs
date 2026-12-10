@@ -8,8 +8,6 @@ use crate::{
 };
 
 pub async fn run_axum_server(app_state: AppState) -> anyhow::Result<()> {
-    tracing_subscriber::fmt().with_env_filter("info").init();
-
     rustls::crypto::ring::default_provider()
         .install_default()
         .map_err(|_| anyhow::anyhow!("Rustls crypto provider is already configured"))?;

@@ -36,7 +36,7 @@ pub async fn run_grpc_server(app_state: AppState) -> Result<(), String> {
         let _ = tx_shutdown.send(()).await;
     });
 
-    println!("[SERVER]: starting grpc on {addr}");
+    tracing::info!("starting grpc on {addr}");
 
     // Créer une future pour le serveur avec graceful shutdown
     let server_future = server

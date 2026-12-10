@@ -12,7 +12,7 @@ pub async fn add_to_history(history_path: PathBuf, message: String) -> anyhow::R
     let mut file = open_file_append(&history_path.to_string_lossy(), file_exist).await?;
 
     add_line_in_file(&mut file, message.bytes().collect()).await?;
-    println!("{message}");
+    tracing::info!("{message}");
 
     Ok(())
 }
@@ -30,12 +30,9 @@ pub async fn handlers(
         } => {
             if let Some(my_cache) = cache {
                 if my_cache.set(&file_info).await.is_ok() {
-                    println!("[SERVER]: REDIS - file {} added in the cache", file_info.id)
+                    tracing::info!(file_id = %file_info.id, "redis: added in the cache")
                 } else {
-                    println!(
-                        "[SERVER]: REDIS FAILED - file {} not added in the cache",
-                        file_info.id
-                    )
+                    tracing::warn!(file_id = %file_info.id, "redis: not added in the cache")
                 }
             }
             format!(
@@ -51,12 +48,9 @@ pub async fn handlers(
         } => {
             if let Some(my_cache) = cache {
                 if my_cache.invalidate(file_id).await.is_ok() {
-                    println!("[SERVER]: REDIS - file {} deleted from the cache", file_id)
+                    tracing::info!(file_id = %file_id, "redis: deleted from the cache")
                 } else {
-                    println!(
-                        "[SERVER]: REDIS FAILED - file {} not deleted from the cache",
-                        file_id
-                    )
+                    tracing::warn!(file_id = %file_id, "redis: not deleted from the cache")
                 }
             }
             format!("[SERVER]: file '{file_id} deleted by '{user_id}' on '{deleted_at}'")
@@ -71,12 +65,9 @@ pub async fn handlers(
             if let Some(my_file) = file_info {
                 if let Some(my_cache) = cache {
                     if my_cache.set(&my_file).await.is_ok() {
-                        println!("[SERVER]: REDIS - file {} added in the cache", file_id)
+                        tracing::info!(file_id = %file_id, "redis: added in the cache")
                     } else {
-                        println!(
-                            "[SERVER]: REDIS FAILED - file {} not added in the cache",
-                            file_id
-                        )
+                        tracing::warn!(file_id = %file_id, "redis: not added in the cache")
                     }
                 }
             }

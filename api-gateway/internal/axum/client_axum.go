@@ -3,17 +3,15 @@ package axum
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/SIMIIIII/api-gateway/filevault"
+	"github.com/SIMIIIII/api-gateway/internal/tlsconf"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -24,35 +22,20 @@ type ClientFileVaultAxum struct {
 	addres          string
 }
 
-func Connect(addr string, caFile string) (*ClientFileVaultAxum, error) {
-	caPEM, err := os.ReadFile(caFile)
+func Connect(addr string, opts tlsconf.Options) (*ClientFileVaultAxum, error) {
+	tlsConfig, err := opts.Config()
 	if err != nil {
-		return nil, fmt.Errorf("read CA certificate: %w", err)
-	}
-
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caPEM) {
-		return nil, fmt.Errorf("invalid CA certificate")
-	}
-
-	cert, err := tls.LoadX509KeyPair(
-		"../pki/client/client.crt",
-		"../pki/client/client.key",
-	)
-	if err != nil {
-		return nil, fmt.Errorf("load client certificate: %w", err)
+		return nil, err
 	}
 
 	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{
-			RootCAs:      roots,
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		},
+		TLSClientConfig:       tlsConfig,
+		ResponseHeaderTimeout: 30 * time.Second,
 	}
 
+	// No global Client.Timeout: it would cut large transfers; the context bounds each call.
 	return &ClientFileVaultAxum{
-		conn:            http.Client{Transport: transport, Timeout: 30 * time.Second},
+		conn:            http.Client{Transport: transport},
 		maxResponseSize: 100 * 1024 * 1024,
 		addres:          "https://" + addr + "/",
 	}, nil
@@ -76,10 +59,10 @@ func (client *ClientFileVaultAxum) InvalidateToken() error {
 }
 
 func (client *ClientFileVaultAxum) send(
-	ctx context.Context, method, link string, body []byte, contentType string, protected bool,
+	ctx context.Context, method, link string, body io.Reader, contentType string, protected bool,
 ) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(
-		ctx, method, client.addres+link, bytes.NewReader(body),
+		ctx, method, client.addres+link, body,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -117,7 +100,7 @@ func (client *ClientFileVaultAxum) List(ctx context.Context,
 		return nil, fmt.Errorf("encode request: %w", err)
 	}
 
-	resp, err := client.send(ctx, http.MethodGet, "list", body, "application/json", true)
+	resp, err := client.send(ctx, http.MethodGet, "list", bytes.NewReader(body), "application/json", true)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +134,7 @@ func (client *ClientFileVaultAxum) Healthy(ctx context.Context) (string, error) 
 		return "", fmt.Errorf("encode request: %w", err)
 	}
 
-	resp, err := client.send(ctx, http.MethodGet, "health", body, "application/json", false)
+	resp, err := client.send(ctx, http.MethodGet, "health", bytes.NewReader(body), "application/json", false)
 	if err != nil {
 		return "", err
 	}
@@ -184,7 +167,7 @@ func (client *ClientFileVaultAxum) Login(ctx context.Context, email string, pass
 		return "", fmt.Errorf("encode request: %w", err)
 	}
 
-	resp, err := client.send(ctx, http.MethodPost, "auth/login", body, "application/json", false)
+	resp, err := client.send(ctx, http.MethodPost, "auth/login", bytes.NewReader(body), "application/json", false)
 	if err != nil {
 		return "", err
 	}
@@ -223,7 +206,7 @@ func (client *ClientFileVaultAxum) LoginWithToken(ctx context.Context) (string, 
 		return "", fmt.Errorf("encode request: %w", err)
 	}
 
-	resp, err := client.send(ctx, http.MethodPost, "auth/log_with_token", body, "application/json", false)
+	resp, err := client.send(ctx, http.MethodPost, "auth/log_with_token", bytes.NewReader(body), "application/json", false)
 	if err != nil {
 		return "", err
 	}
@@ -264,7 +247,7 @@ func (client *ClientFileVaultAxum) Register(
 		return "", fmt.Errorf("encode request: %w", err)
 	}
 
-	resp, err := client.send(ctx, http.MethodPost, "auth/register", body, "application/json", false)
+	resp, err := client.send(ctx, http.MethodPost, "auth/register", bytes.NewReader(body), "application/json", false)
 	if err != nil {
 		return "", err
 	}
@@ -317,29 +300,37 @@ func (client *ClientFileVaultAxum) Delete(ctx context.Context, fileID int64) err
 	return nil
 }
 
+// Upload streams r as a multipart body; r must provide exactly size bytes.
 func (client *ClientFileVaultAxum) Upload(
 	ctx context.Context,
 	nom string,
-	data []byte) (*filevault.UploadResponse, error) {
+	r io.Reader,
+	size int64) (*filevault.UploadResponse, error) {
 
-	if len(data) > int(client.maxResponseSize) {
+	if size < 0 || uint64(size) > client.maxResponseSize {
 		return nil, fmt.Errorf("File too long")
 	}
 
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	part, err := writer.CreateFormFile("file", filepath.Base(nom))
+	pr, pw := io.Pipe()
+	writer := multipart.NewWriter(pw)
+	go func() {
+		part, err := writer.CreateFormFile("file", filepath.Base(nom))
+		if err == nil {
+			var n int64
+			n, err = io.Copy(part, io.LimitReader(r, size+1))
+			if err == nil && n != size {
+				err = fmt.Errorf("input size %d differs from the announced size %d", n, size)
+			}
+		}
+		if err == nil {
+			err = writer.Close()
+		}
+		pw.CloseWithError(err)
+	}()
+
+	resp, err := client.send(ctx, http.MethodPost, "", pr, writer.FormDataContentType(), true)
 	if err != nil {
-		return nil, fmt.Errorf("create file part: %w", err)
-	}
-	if _, err := part.Write(data); err != nil {
-		return nil, fmt.Errorf("write file part: %w", err)
-	}
-	if err := writer.Close(); err != nil {
-		return nil, fmt.Errorf("finish multipart request: %w", err)
-	}
-	resp, err := client.send(ctx, http.MethodPost, "", body.Bytes(), writer.FormDataContentType(), true)
-	if err != nil {
+		pr.CloseWithError(err)
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -360,27 +351,33 @@ func (client *ClientFileVaultAxum) Upload(
 	return &result, nil
 }
 
-// Download downloads a file from the server (server-streaming)
-func (client *ClientFileVaultAxum) Download(ctx context.Context, fileID int64) ([]byte, error) {
+func (client *ClientFileVaultAxum) Download(ctx context.Context, fileID int64, w io.Writer) error {
 	path := fmt.Sprintf("files/%d", fileID)
 
 	resp, err := client.send(ctx, http.MethodGet, path, nil, "", true)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("server returned %s", resp.Status)
+		return fmt.Errorf("server returned %s", resp.Status)
+	}
+	if resp.ContentLength > int64(client.maxResponseSize) {
+		return fmt.Errorf("file exceeds maximum download size")
 	}
 
-	// Available metadata: resp.ContentLength and resp.Header.Get("Content-Type").
-	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(client.maxResponseSize)+1))
+	hasher := tlsconf.NewHasher()
+	n, err := io.Copy(hasher.Writer(w), io.LimitReader(resp.Body, int64(client.maxResponseSize)+1))
 	if err != nil {
-		return nil, fmt.Errorf("read file: %w", err)
+		return fmt.Errorf("read file: %w", err)
 	}
-	if uint64(len(data)) > client.maxResponseSize {
-		return nil, fmt.Errorf("file exceeds maximum download size")
+	if uint64(n) > client.maxResponseSize {
+		return fmt.Errorf("file exceeds maximum download size")
 	}
-	return data, nil
+	if resp.ContentLength >= 0 && n != resp.ContentLength {
+		return fmt.Errorf("incomplete download: %d of %d bytes", n, resp.ContentLength)
+	}
+
+	return hasher.Verify(resp.Header.Get("X-Content-SHA256"))
 }

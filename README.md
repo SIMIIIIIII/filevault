@@ -1,626 +1,330 @@
 # FileVault
 
-<p align="center">
-  <a href="#">
-    <img src="https://img.shields.io/badge/Rust-1.88%2B-orange?logo=rust" alt="Rust 1.88+" />
-  </a>
-  <a href="#">
-    <img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go" alt="Go 1.26+" />
-  </a>
-  <a href="#">
-    <img src="https://img.shields.io/badge/Protocol-TCP-blue" alt="TCP protocol" />
-  </a>
-  <a href="#">
-    <img src="https://img.shields.io/badge/Storage-PostgreSQL-336791?logo=postgresql" alt="PostgreSQL" />
-  </a>
-  <a href="#">
-    <img src="https://img.shields.io/badge/API-Axum%20%2B%20JWT-8b5cf6?logo=axum" alt="Axum + JWT" />
-  </a>
-  <a href="#">
-    <img src="https://img.shields.io/badge/Gateway-gRPC-244c5a?logo=grpc" alt="gRPC gateway" />
-  </a>
-  <a href="#">
-    <img src="https://img.shields.io/badge/Container-Docker-2496ED?logo=docker" alt="Docker" />
-  </a>
-  <a href="#">
-    <img src="https://img.shields.io/badge/Integrity-SHA--256-brightgreen" alt="SHA-256 integrity" />
-  </a>
-  <a href="#">
-    <img src="https://img.shields.io/badge/Tests-Cargo_Test-success" alt="Cargo tests" />
-  </a>
+<p>
+  <img src="https://img.shields.io/badge/Rust-1.89%2B-orange?logo=rust" alt="Rust 1.89+" />
+  <img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go" alt="Go 1.27.4" />
+  <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql" alt="PostgreSQL 16" />
+  <img src="https://img.shields.io/badge/API-Axum%20%2B%20Tonic-8b5cf6" alt="Axum and Tonic APIs" />
+  <img src="https://img.shields.io/badge/Transports-HTTPS%20%2B%20gRPC%20%2B%20TCP-244c5a" alt="HTTPS, gRPC, and TCP" />
+  <img src="https://img.shields.io/badge/Kafka-events-231F20?logo=apachekafka" alt="Kafka event delivery" />
+  <img src="https://img.shields.io/badge/Redis-cache-DC382D?logo=redis" alt="Redis cache" />
+  <img src="https://img.shields.io/badge/SHA--256-integrity-brightgreen" alt="SHA-256 integrity" />
 </p>
 
-FileVault is a Rust project for transferring files with a lightweight TCP protocol and a JWT-authenticated REST API. It stores file metadata in PostgreSQL, verifies payload integrity with SHA-256, and exposes both a server-side upload flow and a CLI client. The project includes a Go-based gRPC API Gateway for advanced service orchestration.
+FileVault is a Rust file-storage service with three interchangeable network
+interfaces: an HTTPS API (Axum), a gRPC service, and a TLS-protected TCP
+protocol. All three share the same PostgreSQL data layer and file-storage
+service. Uploaded files are isolated by user, streamed to disk, and checked
+with SHA-256.
 
-## Table of contents
+The repository also includes a Docker Compose development stack, a Helm chart
+for Kubernetes, and Go client/protobuf packages under `api-gateway/`.
 
-1. Overview
-2. Features
-3. Project structure
-4. Requirements
-5. Quick start
-6. Using the Makefile
-7. Environment configuration
-8. Database setup
-9. Running the TCP server
-10. Running the REST API
-11. Using the CLI
-12. Docker compose
-13. Testing
+## What it provides
 
-## Overview
+- Registration and login, with 24-hour JWTs for authenticated requests.
+- Per-user file upload, listing, download, and deletion.
+- SHA-256 calculation and verification; uploads are limited to 100 MiB.
+- Mutual TLS (mTLS) on the TCP, gRPC, and HTTPS listeners.
+- PostgreSQL metadata and a transactional outbox relayed to Kafka.
+- Redis-backed file metadata caching (one-hour TTL); the service can start
+  without Redis, but caching is then disabled.
+- Per-client-IP rate limiting: 100 requests per rolling 60-second window on
+  each server instance.
 
-The project contains three main interaction layers:
+## Architecture
 
-- a TCP server/client mode for direct file transfer
-- an Axum REST API for user authentication, file management, and statistics
-- a Go-based gRPC API Gateway for service orchestration and advanced client interactions
+| Component | Purpose | Compose port |
+| --- | --- | ---: |
+| `--tcp` | FileVault's TLS-protected TCP protocol | 8080 |
+| `--grpc` | gRPC API defined in [`proto/filevault.proto`](proto/filevault.proto) | 8081 |
+| `--axum` | HTTPS API, including `/health` | 8082 |
+| PostgreSQL | Users, file metadata, migrations, and the event outbox | 5433 (host) |
+| Kafka | File and account event delivery | 9094 (host) |
+| Redis | Optional file metadata cache | 6379 |
 
-The data model persists file metadata such as name, size, uploader, and timestamps in PostgreSQL. Each uploaded file is also saved on disk and validated through SHA-256 checks before being accepted.
+The Rust binary is the server for all three transports; choose one mode per
+process. The Go module contains generated protobuf code and client/transport
+helpers, not a separately deployed gateway server.
 
-## Features
+## Go client packages
 
-- TCP file upload between client and server
-- SHA-256 integrity verification on received payloads
-- PostgreSQL-backed file metadata storage
-- JWT authentication for the HTTP API
-- gRPC API Gateway for service orchestration (Go)
-- CLI client for login, upload, download, list, and stats
-- Interactive legacy mode for direct client/server transfer testing
-- Dockerized local stack for database, API, server, and client
-- Integration test suite for API and server behavior
+The Go module in [`api-gateway/`](api-gateway/) provides generated protobuf
+types and a client facade for the `grpc`, `tcp`, and `axum` transports. It is
+library code rather than a standalone CLI or gateway executable. The client
+packages live under Go's `internal/` directory, so they are intended for use by
+code within this module, not imported by unrelated Go modules.
 
-## Project structure
+Each client connection uses mTLS. Pass the CA, client certificate, client key,
+and server name through `tlsconf.Options`. For example, from a Go source file
+inside the `api-gateway/` module:
 
-```text
-.
-├── Cargo.toml
-├── Makefile
-├── README.md
-├── build.rs
-├── api-gateway/
-│   ├── go.mod
-│   ├── go.sum
-│   ├── main.go
-│   ├── internal/
-│   ├── filevault/
-│   ├── filedrop/
-│   └── proto/
-├── docker/
-│   ├── docker-compose.yml
-│   ├── docker-compose.test.yml
-│   ├── Dockerfile.api
-│   ├── Dockerfile.cli
-│   ├── Dockerfile.customer
-│   ├── Dockerfile.gateway
-│   ├── Dockerfile.grpc
-│   └── Dockerfile.server
-├── migrations/
-├── src/
-│   ├── api/
-│   ├── bin/
-│   ├── main.rs
-│   ├── server.rs
-│   ├── customer.rs
-│   ├── db.rs
-│   ├── files.rs
-│   ├── cli_helpers.rs
-│   ├── protocole.rs
-│   ├── hashing.rs
-│   └── ...
-├── filevault-cli/
-│   ├── Cargo.toml
-│   └── src/
-├── tests/
-├── log_files/
-├── server_files/
-└── docs/
+```go
+func example() error {
+    ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+    defer cancel()
+
+    client, err := handlers.CreateClient(ctx, "grpc", "localhost:8081", tlsconf.Options{
+        CAFile:     "../pki/ca/ca.crt",
+        CertFile:   "../pki/client/client.crt",
+        KeyFile:    "../pki/client/client.key",
+        ServerName: "localhost",
+    })
+    if err != nil {
+        return err
+    }
+    defer client.Close()
+
+    if _, err := client.Login(ctx, "user@example.com", "password"); err != nil {
+        return err
+    }
+    files, err := client.List(ctx, 1, 20)
+    if err != nil {
+        return err
+    }
+    fmt.Printf("Found %d files\n", len(files.Files))
+    return nil
+}
 ```
 
-Main modules:
+The example assumes the imports for `context`, `fmt`, and `time`, plus
+`github.com/SIMIIIII/api-gateway/internal/handlers` and
+`github.com/SIMIIIII/api-gateway/internal/tlsconf`. Use `"tcp"` with
+`localhost:8080` or `"axum"` with `localhost:8082` to select another transport.
+The client also exposes registration, upload, download, delete, and health
+operations. Download writes to an `io.Writer`; discard partial output if it
+returns an error.
 
-- [src/main.rs](src/main.rs): entry point for the main binary and runtime mode selection
-- [src/server.rs](src/server.rs): TCP listener and file ingestion logic
-- [src/customer.rs](src/customer.rs): TCP client logic for sending files
-- [src/api](src/api): HTTP routes and handlers for the REST API
-- [src/db.rs](src/db.rs): PostgreSQL connection and database queries
-- [src/cli_helpers.rs](src/cli_helpers.rs): parsing utilities and runtime mode helpers
-- [filevault-cli/src/main.rs](filevault-cli/src/main.rs): command-line HTTP client for the API
-- [api-gateway/main.go](api-gateway/main.go): gRPC API Gateway entry point (Go service)
-- [api-gateway/internal/](api-gateway/internal/): Go gateway business logic
-- [migrations](migrations): SQL migration scripts
-- [tests](tests): project test suite
+Run the Go package tests from the module directory:
+
+```bash
+cd api-gateway
+go test ./...
+```
 
 ## Requirements
 
-- Rust 1.88 or newer
-- Cargo
-- Go 1.26 or newer (for the API Gateway)
-- Docker and Docker Compose
-- PostgreSQL 16 (provided by the Docker stack)
-- sqlx-cli for migrations and SQLx metadata refresh
-- golangci-lint (optional, for linting the Go API Gateway)
-
-Check the toolchain:
-
-```bash
-cargo --version
-go version
-```
-
-Install the SQLx CLI if you need to run migrations from the host machine:
+- Rust stable and Cargo. The Docker build currently uses Rust 1.89.
+- `protoc` (`protobuf-compiler`) for generating gRPC code at build time.
+- Native build tools for dependencies: CMake, a C/C++ toolchain, `pkg-config`,
+  `libcurl` development files, and `libsasl2` development files.
+- Docker with the Compose plugin for the local PostgreSQL, Kafka, and Redis
+  services.
+- `sqlx-cli` to run migrations from the host:
 
 ```bash
 cargo install sqlx-cli --no-default-features --features postgres
 ```
 
-Install golangci-lint for Go linting (optional):
+## Quick start with Docker Compose
+
+1. Create a local environment file and replace the example values:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Set a strong `DB_PASSWORD` and `JWT_SECRET`. Keep `DATABASE_URL`'s password
+   in sync with `DB_PASSWORD`; the example uses the Compose PostgreSQL host port
+   `5433`.
+
+2. Ensure the mTLS files exist at `pki/ca/ca.crt`,
+   `pki/server/server.crt`, and `pki/server/server.key`. If you need to create
+   local development certificates, run:
+
+   ```bash
+   bash ./generate_pki.sh
+   ```
+
+   **This script deletes and replaces existing files under `pki/`. Do not run
+   it if you need to preserve the current certificates or keys.**
+
+3. Start the database and supporting services, then apply migrations:
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.yml up -d db kafka redis
+   make migrate
+   ```
+
+4. Build and start all three FileVault listeners:
+
+   ```bash
+   make docker-up
+   ```
+
+   The listeners are available on ports 8080 (TCP), 8081 (gRPC), and 8082
+   (HTTPS). Check the HTTPS health endpoint using the development client
+   certificate:
+
+   ```bash
+   curl --cacert pki/ca/ca.crt \
+     --cert pki/client/client.crt --key pki/client/client.key \
+     https://localhost:8082/health
+   ```
+
+   Stop the stack with `make docker-down`.
+
+## Local Rust development
+
+Copy and edit `.env` as above, make sure the required mTLS files exist, then
+start PostgreSQL, Kafka, and (optionally) Redis:
 
 ```bash
-curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin
+docker compose --env-file .env -f docker/docker-compose.yml up -d db kafka redis
+make migrate
 ```
 
-## Quick start
-
-The gRPC, Axum and TCP modes all use Kafka (topic `file-events`, consumer group
-`filevault-group`) and Redis with a one-hour cache TTL. `KAFKA_BROKERS` and
-`REDIS_URL` default to `localhost:9094` and `redis://127.0.0.1:6379/`;
-Docker Compose sets the corresponding container addresses. Login, upload, download
-and delete publish events asynchronously; the consumer records history and
-updates or invalidates cached file metadata. If Redis is unavailable at
-startup, the server continues without the cache.
-
-The migration removing `nb_downloads` permanently deletes existing download
-counts. File metadata responses no longer include this field; protobuf field
-number 8 is reserved for compatibility.
-
-For authenticated TCP operations, send a login or register request followed by
-file requests on the same connection. Closing the connection ends the session.
-
-1. Create a `.env` file in the project root.
-2. Start PostgreSQL.
-3. Run the migrations.
-4. Start the server or API.
-5. Use the CLI or the direct TCP client.
-
-Example for a local environment:
+Run one transport at a time:
 
 ```bash
-cp .env.example .env
+make run-axum HOST=127.0.0.1
+make run-grpc HOST=127.0.0.1
+make run-tcp HOST=127.0.0.1
 ```
 
-If there is no `.env.example`, create the file manually with:
-
-```env
-DATABASE_URL=postgresql://filevault:changeme@localhost:5433/filevault
-DATABASE_URL_TEST=postgresql://filevault:changeme@localhost:5433/filevaulttest
-JWT_SECRET=replace_with_a_secure_random_value
-JWT_SECRET_TEST=replace_with_another_secure_random_value
-```
-
-## Using the Makefile
-
-The [Makefile](Makefile) provides convenient targets for common development and deployment tasks:
-
-### Build targets
-
-- `make build` — cargo build (debug)
-- `make build-release` — cargo build --release
-
-### Runtime targets
-
-- `make run-server` — run TCP server (defaults to HOST=:: PORT=8080)
-- `make run-api` — run REST API (defaults to HOST=:: PORT=8081)
-
-You can override the host and port:
+The Make targets load `.env`; the defaults are `HOST=::`, `AXUM_PORT=8082`,
+`GRPC_PORT=8081`, and `TCP_PORT=8080`. To run the binary directly, provide the
+mode, host, and port explicitly:
 
 ```bash
-make run-server HOST=localhost PORT=9000
-make run-api HOST=localhost PORT=9001
+cargo run -- --axum --host 127.0.0.1 --port 8082
+cargo run -- --grpc --host 127.0.0.1 --port 8081
+cargo run -- --tcp --host 127.0.0.1 --port 8080
 ```
 
-### Test targets
+Use `--test` to select `DATABASE_URL_TEST` and the `tests/` runtime directories.
+The normal runtime writes uploaded data below `server_files/<user-id>/` and
+transfer history below `log_files/`.
 
-- `make test` — run full test suite
-- `make test-api` — run tests/api_test.rs only
-- `make test-server` — run tests/server_test.rs only
-- `make coverage` — generate HTML coverage report to docs/coverage
-- `make bench` — run throughput benchmark
+## Configuration
 
-### Database targets
+| Variable | Required | Default / purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | Yes | PostgreSQL connection string for normal runtime |
+| `DATABASE_URL_TEST` | For `--test` | PostgreSQL connection string for test runtime |
+| `JWT_SECRET` | Yes | Secret used to sign JWTs |
+| `BCRYPT_COST` | No | Password-hashing cost; defaults to `12`, valid range `4`–`31` |
+| `KAFKA_BROKERS` | No | Kafka brokers; defaults to `localhost:9094` |
+| `REDIS_URL` | No | Redis URL; defaults to `redis://127.0.0.1:6379/` |
+| `KAFKA_PARTITIONS` | No | Topic partition count; defaults to `3` |
+| `KAFKA_REPLICATION` | No | Topic replication factor; defaults to `1` |
 
-- `make db-up` — start db container and wait until healthy
-- `make db-down` — stop db container
-- `make db-wait` — ensure database is ready (called by targets that need it)
-- `make migrate` — run sqlx migrations
-- `make sqlx-prepare` — regenerate .sqlx offline query cache
+Compose sets container-to-container addresses for Kafka and Redis. The service
+creates the `file-events` and `file-events-dlq` topics when possible. PostgreSQL
+stores outgoing events transactionally before the Kafka relay publishes them.
 
-### Docker Compose targets
+## HTTPS API
 
-- `make docker-build` — build all docker compose images
-- `make docker-up` — build and start the full docker compose stack
-- `make docker-down` — stop the docker compose stack
-- `make docker-logs` — tail logs of all docker compose services
+Every HTTPS request, including `/health`, must present a client certificate
+signed by the configured CA. Authenticated file routes also require a bearer
+token. Registration and login return a JWT.
 
-### Code quality targets
+| Method | Path | Purpose | Authentication |
+| --- | --- | --- | --- |
+| `GET` | `/health` | Health check | mTLS |
+| `POST` | `/auth/register` | Register (`fullname`, `username`, `email`, `password`) | mTLS |
+| `POST` | `/auth/login` | Login (`email`, `password`) | mTLS |
+| `POST` | `/auth/log_with_token` | Validate a token and record login | mTLS |
+| `POST` | `/list` | List files (`page`, `limit`) | mTLS + JWT |
+| `POST` | `/` | Upload a multipart file | mTLS + JWT |
+| `GET` | `/files/{id}` | Download a file; supports byte ranges | mTLS + JWT |
+| `DELETE` | `/files/{id}` | Delete a file | mTLS + JWT |
 
-- `make fmt` — cargo fmt
-- `make lint` — cargo clippy --all-targets
-- `make clean` — cargo clean
-
-### API Gateway (Go) targets
-
-The API Gateway is a Go service located in [api-gateway/](api-gateway). The following targets manage the Go build and development workflow:
-
-The gRPC and TCP clients require mTLS: when run from `api-gateway/`, they load
-`../pki/ca/ca.crt` and `../pki/client/client.crt` / `client.key`. The client
-certificate must be signed by the CA trusted by the server, and the server
-certificate must be valid for `localhost`. The `generate_pki.sh` script creates
-these files, but replaces any existing PKI material; do not run it if that
-material must be preserved.
-
-- `make gateway-build` — build api-gateway binary (cd api-gateway && go build)
-- `make gateway-run` — run api-gateway (cd api-gateway && go run .)
-- `make gateway-test` — run api-gateway tests (cd api-gateway && go test ./...)
-- `make gateway-fmt` — format api-gateway code (cd api-gateway && go fmt ./...)
-- `make gateway-lint` — lint api-gateway code (cd api-gateway && golangci-lint run)
-- `make gateway-mod-tidy` — tidy api-gateway go.mod (cd api-gateway && go mod tidy)
-
-### Help
-
-- `make help` — display all available targets
-
-## Environment configuration
-
-The project expects a PostgreSQL database and a JWT secret for the API runtime.
-
-Generate a JWT secret with:
+Example requests (requires `curl` and `jq`):
 
 ```bash
-cargo run --bin key
+TLS=(--cacert pki/ca/ca.crt --cert pki/client/client.crt --key pki/client/client.key)
+
+TOKEN=$(curl "${TLS[@]}" -sS https://localhost:8082/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"fullname":"Example User","username":"example","email":"user@example.com","password":"change-me"}' \
+  | jq -r .token)
+
+curl "${TLS[@]}" -sS https://localhost:8082/list \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"page":1,"limit":20}'
+
+curl "${TLS[@]}" -sS https://localhost:8082/ \
+  -H "Authorization: Bearer $TOKEN" \
+  -F 'file=@README.md'
+
+curl "${TLS[@]}" -sS https://localhost:8082/files/1 \
+  -H "Authorization: Bearer $TOKEN" \
+  -o downloaded-file
 ```
 
-This command produces a secure random string suitable for `JWT_SECRET`.
+The token expires after 24 hours. Do not use the example password or local
+development certificates in a production environment.
 
-## Database setup
+## Database migrations and SQLx
 
-The project is configured to use PostgreSQL through Docker Compose.
-
-Start only the database and wait for it to be healthy:
+With `.env` populated and PostgreSQL running:
 
 ```bash
-docker compose up -d --wait db
+make migrate
+make sqlx-prepare
 ```
 
-Then run migrations:
+`make sqlx-prepare` refreshes the checked-in `.sqlx` query metadata. Run it
+after changing SQL queries so offline builds remain up to date.
 
-```bash
-set -a
-source .env
-set +a
-sqlx migrate run
-```
+## Tests and development commands
 
-If you change SQL queries or add a migration, regenerate the offline SQLx metadata:
-
-```bash
-set -a
-source .env
-set +a
-cargo sqlx prepare -- --all-targets
-```
-
-## Running the TCP server
-
-The main server binary runs the file transfer listener.
-
-```bash
-cargo run -- server ::1 8080
-```
-
-This starts a TCP server bound to the host and port specified.
-
-The project also supports a direct interactive mode:
-
-```bash
-cargo run -- ::1 8080
-```
-
-Available interactive commands:
-
-- `POST <filename> [--root <directory>]`
-- `reconnect`
-- `help`
-- `help prod`
-- `exit`
-
-Legacy compatibility mode is also still available:
-
-```bash
-cargo run -- filevault --methode POST ::1 8080 --filename README.md
-cargo run -- filevault methode GET ::1 8080
-```
-
-## Running the REST API
-
-Start the Axum API with:
-
-```bash
-set -a
-source .env
-set +a
-cargo run -- api ::1 8081
-```
-
-The API exposes these routes:
-
-- `GET /health`
-- `POST /auth/register`
-- `POST /auth/login`
-- `GET /files`
-- `POST /files`
-- `GET /files/:id`
-- `DELETE /files/:id`
-- `GET /stats`
-
-The protected endpoints require a bearer token in the `Authorization` header:
-
-```http
-Authorization: Bearer <token>
-```
-
-The token is returned by `/auth/login`.
-
-The Axum API allows up to 100 requests per peer IP address in any rolling
-60-second window, returning HTTP 429 when the limit is exceeded. The limit is
-maintained in memory per server instance. Behind a reverse proxy, the peer IP
-is the proxy's address, so clients share its limit; forwarded headers are not
-trusted.
-
-## Using the CLI
-
-The workspace includes a dedicated HTTP client under [filevault-cli](filevault-cli).
-
-### Login
-
-```bash
-cargo run -p filevault-cli -- --server http://localhost:8081 login --email user@example.com --mot_de_passe secret
-```
-
-This saves the JWT token in the local CLI configuration.
-
-### Upload a file
-
-```bash
-cargo run -p filevault-cli -- --server http://localhost:8081 upload ./README.md
-```
-
-### Download a file
-
-```bash
-cargo run -p filevault-cli -- --server http://localhost:8081 download 1 --output ./downloaded.md
-```
-
-### List files
-
-```bash
-cargo run -p filevault-cli -- --server http://localhost:8081 list
-```
-
-### Show statistics
-
-```bash
-cargo run -p filevault-cli -- --server http://localhost:8081 stats
-```
-
-## Docker compose
-
-The Compose file starts the full local stack:
-
-- `db`: PostgreSQL 16
-- `server`: TCP file server on port `8080`
-- `api`: REST API on port `8081`
-- `customer`: demo client sending `README.md`
-- `cli`: example API client command
-
-Start the stack:
-
-```bash
-docker compose up --build
-```
-
-Or start only the required services if you are developing iteratively:
-
-```bash
-docker compose up -d db api cli
-```
-
-Stop everything:
-
-```bash
-docker compose down
-```
-
-The API service reads `JWT_SECRET` from the host environment or `.env` file.
-When using the Compose files under `docker/` with an `.env` file at the
-repository root, pass `--env-file .env` explicitly. The integration-test CI job
-does this for startup, logs, and cleanup.
-
-### Kubernetes deployment
-
-The `Kubernetes deployment (kind)` CI job builds the API image, deploys the
-Helm chart to a temporary cluster with PostgreSQL and test certificates, and
-runs the integration tests through the Kubernetes Service. Configure this job
-as a required status check in the `main` branch protection rules to prevent
-merging before it passes. A production deployment runs only after a successful
-CI run on `main`; GitHub environment protection can require manual approval.
-
-Before deploying, configure the `production` environment secret `KUBECONFIG`
-with a complete kubeconfig whose current context points to a cluster reachable
-from a GitHub-hosted runner. Include credentials and certificates in the
-configuration rather than referring to local files. The cluster must already
-have the following resources in the `filevault` namespace:
-
-- A PostgreSQL database with the SQL migrations applied, and a `db-url` Secret
-  containing `DATABASE_URL`.
-- A `jwt-secret` Secret containing `JWT_SECRET`.
-- A `filevault-pki` Secret containing `ca.crt`, `server.crt` and `server.key`.
-- A `filevault-files` PersistentVolumeClaim for uploaded files.
-
-The chart uses one replica and exposes HTTPS with mutual TLS through a
-ClusterIP Service. It does not create an ingress, provision PostgreSQL, or run
-migrations. `helm upgrade --atomic` handles rollback when an upgrade fails;
-setup failures do not initiate a rollback.
-
-## Testing
-
-The project includes Rust tests for the API and server layers.
-
-Run the full suite:
+The Rust integration tests need a migrated database configured through
+`DATABASE_URL_TEST` and a `JWT_SECRET`. The Make test targets start the Compose
+database, but do not create or migrate a separate test database for you.
 
 ```bash
 cargo test
+make test-axum
+make test-grpc
+make test-tcp
+make fmt
+make lint
 ```
 
-Run a focused subset:
+Useful targets include `make build`, `make build-release`, `make docker-build`,
+`make docker-logs`, `make coverage`, and `make help`. The Go client packages
+can be tested separately with:
 
 ```bash
-cargo test --test api_test
-cargo test --test server_test
+cd api-gateway
+go test ./...
 ```
 
-A useful helper target is also available from the Makefile:
+## Kubernetes
 
-```bash
-make test
-make test-api
-make test-server
+The Helm chart is in [`charts/filevault/`](charts/filevault/). It can run the
+same image in `tcp`, `grpc`, or `axum` mode. Before installing, provide:
+
+- A Secret named by `secrets.database` with a `DATABASE_URL` key.
+- A Secret named by `secrets.jwt` with a `JWT_SECRET` key.
+- A Secret named by `secrets.pki` containing `ca.crt`, `server.crt`, and
+  `server.key`.
+- An existing file-storage PVC, configured as `persistence.existingClaim`.
+- A reachable PostgreSQL database with the migrations applied.
+
+Kafka and Redis addresses can be set with `config.kafkaBrokers` and
+`config.redisUrl`. The chart does not provision PostgreSQL, create the
+storage PVC, or configure an ingress. See the [CI workflow](.github/workflows/ci.yml)
+and [`tests/integration/kubernetes.sh`](tests/integration/kubernetes.sh) for an
+example Helm deployment and end-to-end test.
+
+## Repository layout
+
+```text
+src/
+  axum/       HTTPS routes and handlers
+  grpc/       gRPC service
+  tcp/        TCP server and client-session handling
+  kafka/      Event producer, outbox relay, consumer, and DLQ
+  redis/      Optional metadata cache
+  service.rs  Shared authentication and file operations
+proto/        Shared protobuf contract
+migrations/   PostgreSQL migrations
+docker/       Compose files and the server image definition
+charts/       Kubernetes Helm chart
+api-gateway/  Go protobuf and client/transport packages
+tests/        Rust and integration tests
 ```
-
-## Notes
-
-The repository includes both the main application and a CLI workspace package. For backend-focused development, the main entry points are the server and API binaries. The file transfer protocol is intentionally simple and can be used for local networking tests and academic demonstrations.
-
-## Testing
-
-Run full test suite:
-
-```bash
-cargo test
-```
-
-Run a specific test file:
-
-```bash
-cargo test --test server_test
-```
-
-### Test Coverage
-
-From the repository root, run test coverage with `cargo-llvm-cov`:
-
-```bash
-cargo llvm-cov
-```
-
-Show only the summary in the terminal:
-
-```bash
-cargo llvm-cov --summary-only
-```
-
-Generate an HTML coverage report (default location under `target`):
-
-```bash
-cargo llvm-cov --html
-```
-
-Generate an HTML coverage report in a versionable folder for GitHub:
-
-```bash
-cargo llvm-cov clean --workspace
-cargo llvm-cov --html --output-dir docs/coverage
-```
-
-If a flaky test fails but you still want to publish the report artifact:
-
-```bash
-cargo llvm-cov --html --output-dir docs/coverage --ignore-run-fail
-```
-
-Coverage report folder in this repository:
-
-- [docs/coverage](docs/coverage)
-- [docs/coverage/html/index.html](docs/coverage/html/index.html)
-
-For a clean coverage run in the default location:
-
-```bash
-cargo llvm-cov clean --workspace
-cargo llvm-cov --html
-```
-
-Export LCOV output for CI tools:
-
-```bash
-cargo llvm-cov --lcov --output-path target/llvm-cov/lcov.info
-```
-
-If you enable GitHub Pages from the `docs` folder, the report is typically available at:
-
-- `https://<github-username>.github.io/<repository-name>/coverage/html/`
-
-### Benchmarking
-
-Run the throughput benchmark from the repository root:
-
-```bash
-cargo bench --bench project_wothout_tokio
-```
-
-Generated benchmark artifacts are stored in [benches/results](benches/results):
-
-- `project_wothout_tokio.csv`: latest CSV for tooling.
-- `project_wothout_tokio_YYYYMMDD_HHMMSS.csv`: timestamped CSV snapshot.
-- `project_wothout_tokio.md`: latest Markdown summary.
-- `project_wothout_tokio_YYYYMMDD_HHMMSS.md`: timestamped Markdown summary.
-
-Read the latest CSV in the console:
-
-```bash
-cargo run --bin bench_results_reader
-```
-
-Read a specific benchmark CSV:
-
-```bash
-cargo run --bin bench_results_reader -- benches/results/project_wothout_tokio_YYYYMMDD_HHMMSS.csv
-```
-
-## Runtime Output
-
-Standard mode directories:
-
-- [server_files](server_files): received files.
-- [log_files/history.log](log_files/history.log): transfer history.
-
-Test mode directories:
-
-- [tests/server_files](tests/server_files)
-- [tests/log_files/history.log](tests/log_files/history.log)
-
-History entries include timestamp, filename, and payload size in bytes.
-
-## Troubleshooting
-
-- Connection failure: verify host/port and confirm no other process is using the same port.
-- `DATABASE_URL doit être définie`: load and export `.env` with `set -a; source .env; set +a` before running Cargo commands.
-- `set DATABASE_URL to use query macros online`: start the database and run `cargo sqlx prepare -- --all-targets`; Docker builds use the generated `.sqlx` cache.
-- `error communicating with database ... EOF`: confirm that PostgreSQL is healthy with `docker compose ps` and use port `5433` from the host, not `5432`.
-- `[ERROR]: JWT_SECRET wasn't defined`: export `JWT_SECRET` (host) or set it in `docker-compose.yml`'s `api` service before starting the API.
-- `SQLX_OFFLINE=true but there is no cached data for this query`: a query changed but `.sqlx` wasn't refreshed; run `cargo sqlx prepare` against a live database and commit the updated `.sqlx` folder.
-- File not found: verify filename and `--root` path.
-- Hash mismatch: payload was incomplete or corrupted, retry transfer.
-- No interactive response: run `help` in prompt to check accepted commands.
-
-## License

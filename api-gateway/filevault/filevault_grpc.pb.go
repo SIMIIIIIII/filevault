@@ -38,7 +38,7 @@ type FileVaultClient interface {
 	List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListResponse, error)
 	Delete(ctx context.Context, in *DeleteRequest, opts ...grpc.CallOption) (*DeleteResponse, error)
 	Upload(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[UploadChunk, UploadResponse], error)
-	Download(ctx context.Context, in *DownloadRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DataChunk], error)
+	Download(ctx context.Context, in *DownloadRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DownloadReply], error)
 	Login(ctx context.Context, in *LoginRequest, opts ...grpc.CallOption) (*LoginResponse, error)
 	Register(ctx context.Context, in *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error)
 	Healthy(ctx context.Context, in *HealthyRequest, opts ...grpc.CallOption) (*HealthyResponse, error)
@@ -86,13 +86,13 @@ func (c *fileVaultClient) Upload(ctx context.Context, opts ...grpc.CallOption) (
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type FileVault_UploadClient = grpc.ClientStreamingClient[UploadChunk, UploadResponse]
 
-func (c *fileVaultClient) Download(ctx context.Context, in *DownloadRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DataChunk], error) {
+func (c *fileVaultClient) Download(ctx context.Context, in *DownloadRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DownloadReply], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &FileVault_ServiceDesc.Streams[1], FileVault_Download_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[DownloadRequest, DataChunk]{ClientStream: stream}
+	x := &grpc.GenericClientStream[DownloadRequest, DownloadReply]{ClientStream: stream}
 	if err := x.ClientStream.SendMsg(in); err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (c *fileVaultClient) Download(ctx context.Context, in *DownloadRequest, opt
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type FileVault_DownloadClient = grpc.ServerStreamingClient[DataChunk]
+type FileVault_DownloadClient = grpc.ServerStreamingClient[DownloadReply]
 
 func (c *fileVaultClient) Login(ctx context.Context, in *LoginRequest, opts ...grpc.CallOption) (*LoginResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -154,7 +154,7 @@ type FileVaultServer interface {
 	List(context.Context, *ListRequest) (*ListResponse, error)
 	Delete(context.Context, *DeleteRequest) (*DeleteResponse, error)
 	Upload(grpc.ClientStreamingServer[UploadChunk, UploadResponse]) error
-	Download(*DownloadRequest, grpc.ServerStreamingServer[DataChunk]) error
+	Download(*DownloadRequest, grpc.ServerStreamingServer[DownloadReply]) error
 	Login(context.Context, *LoginRequest) (*LoginResponse, error)
 	Register(context.Context, *RegisterRequest) (*RegisterResponse, error)
 	Healthy(context.Context, *HealthyRequest) (*HealthyResponse, error)
@@ -178,7 +178,7 @@ func (UnimplementedFileVaultServer) Delete(context.Context, *DeleteRequest) (*De
 func (UnimplementedFileVaultServer) Upload(grpc.ClientStreamingServer[UploadChunk, UploadResponse]) error {
 	return status.Error(codes.Unimplemented, "method Upload not implemented")
 }
-func (UnimplementedFileVaultServer) Download(*DownloadRequest, grpc.ServerStreamingServer[DataChunk]) error {
+func (UnimplementedFileVaultServer) Download(*DownloadRequest, grpc.ServerStreamingServer[DownloadReply]) error {
 	return status.Error(codes.Unimplemented, "method Download not implemented")
 }
 func (UnimplementedFileVaultServer) Login(context.Context, *LoginRequest) (*LoginResponse, error) {
@@ -262,11 +262,11 @@ func _FileVault_Download_Handler(srv interface{}, stream grpc.ServerStream) erro
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(FileVaultServer).Download(m, &grpc.GenericServerStream[DownloadRequest, DataChunk]{ServerStream: stream})
+	return srv.(FileVaultServer).Download(m, &grpc.GenericServerStream[DownloadRequest, DownloadReply]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type FileVault_DownloadServer = grpc.ServerStreamingServer[DataChunk]
+type FileVault_DownloadServer = grpc.ServerStreamingServer[DownloadReply]
 
 func _FileVault_Login_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(LoginRequest)

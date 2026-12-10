@@ -1,6 +1,7 @@
 package tcp
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -103,7 +104,7 @@ func TestUploadUsesRawDataAndDigest(t *testing.T) {
 		})
 	}()
 
-	if _, err := client.Upload(t.Context(), "test.bin", data); err != nil {
+	if _, err := client.Upload(t.Context(), "test.bin", bytes.NewReader(data), int64(len(data))); err != nil {
 		t.Fatalf("Upload() error = %v", err)
 	}
 	if err := <-serverErr; err != nil {
@@ -158,12 +159,12 @@ func TestDownloadReadsMetadataPayloadDigestAndCompletion(t *testing.T) {
 		serverErr <- writeResponseFrame(serverConn, &filevault.DownloadResponse{Status: filevault.Status_DONE})
 	}()
 
-	downloaded, err := client.Download(t.Context(), 42)
-	if err != nil {
+	var downloaded bytes.Buffer
+	if err := client.Download(t.Context(), 42, &downloaded); err != nil {
 		t.Fatalf("Download() error = %v", err)
 	}
-	if string(downloaded) != string(data) {
-		t.Fatalf("Download() = %q, want %q", downloaded, data)
+	if downloaded.String() != string(data) {
+		t.Fatalf("Download() = %q, want %q", downloaded.String(), data)
 	}
 	if err := <-serverErr; err != nil {
 		t.Fatalf("server-side protocol check failed: %v", err)

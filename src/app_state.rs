@@ -25,7 +25,7 @@ pub struct AppState {
     pub filevault_db: FilevaultDB,
     pub jwt_secret: String,
     pub max_upload_bytes: u64,
-    pub salt: u32,
+    pub bcrypt_cost: u32,
     pub kafka_producer: KafkaProducer,
     pub cache: Option<RedisCache>,
     pub log_root: PathBuf,

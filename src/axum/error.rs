@@ -12,6 +12,7 @@ impl IntoResponse for FileVaultError {
             FileVaultError::MissingPayload | FileVaultError::PacketCorrupted => {
                 (StatusCode::BAD_REQUEST, self.to_string())
             }
+            FileVaultError::PayloadTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, self.to_string()),
             FileVaultError::FileOpeningError(_) => (StatusCode::NOT_FOUND, self.to_string()),
             FileVaultError::ConnectionError(_) | FileVaultError::TcpSendingError(_) => {
                 (StatusCode::UNAUTHORIZED, self.to_string())

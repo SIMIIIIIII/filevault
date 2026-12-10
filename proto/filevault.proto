@@ -17,7 +17,8 @@ message File {
     string name = 3;
     int64 size = 4;
     string sha256 = 5;
-    string file_path = 6;
+    reserved 6; // file_path: server-side storage path, never sent to clients
+    reserved "file_path";
     int64 created_at = 7; // Unix timestamp
     reserved 8;
     reserved "nb_downloads";
@@ -44,6 +45,9 @@ message UploadResponse { int64 id = 1; string sha256 = 2; Status status = 3; str
 
 message DownloadRequest { int64 file_id = 1; int64 offset = 2; int64 length = 3;}
 message DownloadResponse {Status status = 1; string message = 2; UploadMetadata metadata = 3;}
+
+// First message of a gRPC download carries the metadata (name, size, sha256), then data chunks follow
+message DownloadReply { oneof payload { DownloadResponse header = 1; DataChunk chunk = 2; } }
 
 message DataChunk { bytes data = 1; int64 offset = 2;bool last = 3;}
 
@@ -114,7 +118,7 @@ service FileVault {
     rpc List (ListRequest) returns (ListResponse);
     rpc Delete(DeleteRequest) returns (DeleteResponse);
     rpc Upload(stream UploadChunk) returns (UploadResponse);
-    rpc Download(DownloadRequest) returns (stream DataChunk);
+    rpc Download(DownloadRequest) returns (stream DownloadReply);
     rpc Login(LoginRequest) returns (LoginResponse);
     rpc Register(RegisterRequest) returns (RegisterResponse);
     rpc Healthy(HealthyRequest) returns (HealthyResponse);

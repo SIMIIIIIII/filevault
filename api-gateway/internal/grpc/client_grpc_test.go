@@ -1,14 +1,18 @@
 package grpc
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
+	"google.golang.org/grpc/credentials/insecure"
 	"math/big"
 	"net"
 	"os"
@@ -17,6 +21,7 @@ import (
 	"time"
 
 	"github.com/SIMIIIII/api-gateway/filevault"
+	"github.com/SIMIIIII/api-gateway/internal/tlsconf"
 	gogrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
@@ -103,7 +108,7 @@ func TestConnectMutualTLS(t *testing.T) {
 	go server.Serve(listener)
 	t.Cleanup(server.Stop)
 
-	client, err := Connect(listener.Addr().String(), caPath, clientCertPath, clientKeyPath)
+	client, err := Connect(listener.Addr().String(), tlsconf.Options{CAFile: caPath, CertFile: clientCertPath, KeyFile: clientKeyPath, ServerName: "localhost"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +122,7 @@ func TestConnectMutualTLS(t *testing.T) {
 		t.Fatalf("unexpected token %q: %v", token, err)
 	}
 
-	untrustedClient, err := Connect(listener.Addr().String(), clientCertPath, clientCertPath, clientKeyPath)
+	untrustedClient, err := Connect(listener.Addr().String(), tlsconf.Options{CAFile: clientCertPath, CertFile: clientCertPath, KeyFile: clientKeyPath, ServerName: "localhost"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,14 +133,82 @@ func TestConnectMutualTLS(t *testing.T) {
 		t.Fatal("expected an error for an untrusted server certificate")
 	}
 
-	if _, err := Connect(listener.Addr().String(), caPath, clientCertPath, filepath.Join(dir, "missing.key")); err == nil {
+	if _, err := Connect(listener.Addr().String(), tlsconf.Options{CAFile: caPath, CertFile: clientCertPath, KeyFile: filepath.Join(dir, "missing.key")}); err == nil {
 		t.Fatal("expected an error for a missing client key")
 	}
 	invalidCA := filepath.Join(dir, "invalid-ca.crt")
 	if err := os.WriteFile(invalidCA, []byte("not a certificate"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Connect(listener.Addr().String(), invalidCA, clientCertPath, clientKeyPath); err == nil {
+	if _, err := Connect(listener.Addr().String(), tlsconf.Options{CAFile: invalidCA, CertFile: clientCertPath, KeyFile: clientKeyPath}); err == nil {
 		t.Fatal("expected an error for an invalid CA")
+	}
+}
+
+type downloadServer struct {
+	filevault.UnimplementedFileVaultServer
+	announcedSha string
+	chunks       [][]byte
+}
+
+func (d downloadServer) Download(_ *filevault.DownloadRequest, stream gogrpc.ServerStreamingServer[filevault.DownloadReply]) error {
+	size := 0
+	for _, c := range d.chunks {
+		size += len(c)
+	}
+	err := stream.Send(&filevault.DownloadReply{Payload: &filevault.DownloadReply_Header{
+		Header: &filevault.DownloadResponse{
+			Status:   filevault.Status_DONE,
+			Metadata: &filevault.UploadMetadata{Name: "f", Size: int64(size), Sha256: d.announcedSha},
+		},
+	}})
+	if err != nil {
+		return err
+	}
+	for _, c := range d.chunks {
+		if err := stream.Send(&filevault.DownloadReply{Payload: &filevault.DownloadReply_Chunk{
+			Chunk: &filevault.DataChunk{Data: c},
+		}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func newDownloadClient(t *testing.T, srv downloadServer) *ClientFileVaultGrcp {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := gogrpc.NewServer()
+	filevault.RegisterFileVaultServer(server, srv)
+	go server.Serve(listener)
+	t.Cleanup(server.Stop)
+
+	conn, err := gogrpc.NewClient(listener.Addr().String(), gogrpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return &ClientFileVaultGrcp{conn: conn, client: filevault.NewFileVaultClient(conn), max_upload_bytes: 1024}
+}
+
+func TestDownloadVerifiesAnnouncedSha256(t *testing.T) {
+	data := []byte("hello world")
+	sum := sha256.Sum256(data)
+	chunks := [][]byte{data[:5], data[5:]}
+
+	good := newDownloadClient(t, downloadServer{announcedSha: hex.EncodeToString(sum[:]), chunks: chunks})
+	var out bytes.Buffer
+	if err := good.Download(t.Context(), 1, &out); err != nil || !bytes.Equal(out.Bytes(), data) {
+		t.Fatalf("Download() = %q, %v", out.Bytes(), err)
+	}
+
+	for name, sha := range map[string]string{"wrong": hex.EncodeToString(make([]byte, 32)), "missing": ""} {
+		bad := newDownloadClient(t, downloadServer{announcedSha: sha, chunks: chunks})
+		if err := bad.Download(t.Context(), 1, &bytes.Buffer{}); err == nil {
+			t.Errorf("%s sha256: expected an error", name)
+		}
 	}
 }

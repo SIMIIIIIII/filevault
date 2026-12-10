@@ -1,48 +1,28 @@
 use axum::{
-    body::{Body, Bytes},
-    extract::{multipart::Field, Multipart, Path as Path_axum, State},
+    body::Body,
+    extract::{Multipart, Path as Path_axum, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Extension, Json,
 };
-use sha2::{Digest, Sha256};
-use sqlx::types::uuid;
-use std::{
-    io::SeekFrom,
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
-};
+use std::io::SeekFrom;
 use tokio::{
-    fs::{self, File as File_tokio},
-    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+    fs::File as File_tokio,
+    io::{AsyncReadExt, AsyncSeekExt},
 };
-
-use tokio_util::io::ReaderStream;
+use tokio_stream::StreamExt;
+use tokio_util::io::{ReaderStream, StreamReader};
 
 use crate::{
     app_state::AppState,
-    auth::{generate_token, verify_token, Claims},
+    auth::Claims,
     files_vault_errors::FileVaultError,
     grpc::handlers::filevault::{
-        File, HealthyResponse, ListRequest, ListResponse, LogWithTokenRequest, LoginRequest,
-        LoginResponse, RegisterRequest, RegisterResponse, UploadResponse,
+        DeleteResponse, HealthyResponse, ListRequest, ListResponse, LogWithTokenRequest,
+        LoginRequest, LoginResponse, RegisterRequest, RegisterResponse, UploadResponse,
     },
-    kafka::{producer::FileEvent, runtime::publish},
-    redis::redis_cache::get_file_for_download,
+    service::{self, Registration},
 };
-
-async fn reveive_chunk(
-    field: &mut Field<'_>,
-    file_path: PathBuf,
-) -> Result<Option<Bytes>, FileVaultError> {
-    let get_chunk = field.chunk().await;
-
-    if let Err(e) = get_chunk {
-        let _ = fs::remove_dir(file_path.to_string_lossy().to_string()).await;
-        return Err(FileVaultError::DatabaseError(e.to_string()));
-    }
-    Ok(get_chunk.unwrap())
-}
 
 pub async fn healthy() -> Json<HealthyResponse> {
     Json(HealthyResponse {
@@ -56,26 +36,15 @@ pub async fn lists(
     Extension(claims): Extension<Claims>,
     Json(payload): Json<ListRequest>,
 ) -> Result<Json<ListResponse>, FileVaultError> {
-    let get_files = app_state
-        .filevault_db
-        .get_all_files(claims.sub as i32, payload.limit as i64, payload.page as i64)
-        .await
-        .map_err(|e| FileVaultError::DatabaseError(e.to_string()))?;
-
-    let total = i32::try_from(get_files.len())
+    let files = service::list(
+        &app_state,
+        claims.sub,
+        payload.limit as i64,
+        payload.page as i64,
+    )
+    .await?;
+    let total = i32::try_from(files.len())
         .map_err(|_| FileVaultError::DatabaseError("To many files".to_string()))?;
-    let files: Vec<File> = get_files
-        .into_iter()
-        .map(|file| File {
-            id: i64::from(file.id),
-            user_id: i64::from(file.user_id.unwrap_or_default()),
-            name: file.name,
-            size: file.size,
-            sha256: file.sha256,
-            file_path: file.file_path,
-            created_at: file.created_at.timestamp(),
-        })
-        .collect();
 
     Ok(Json(ListResponse {
         files,
@@ -90,119 +59,47 @@ pub async fn upload(
     Extension(claims): Extension<Claims>,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<UploadResponse>), FileVaultError> {
-    let user_id = claims.sub;
-    if let Some(mut field) = multipart
+    let field = multipart
         .next_field()
         .await
         .map_err(|e| FileVaultError::TcpSendingError(e.to_string()))?
-    {
-        let original_name = field
-            .file_name()
-            .ok_or(FileVaultError::MissingPayload)?
-            .to_string();
+        .ok_or(FileVaultError::MissingPayload)?;
+    let name = field
+        .file_name()
+        .ok_or(FileVaultError::MissingPayload)?
+        .to_string();
 
-        let safe_name = Path::new(&original_name)
-            .file_name()
-            .ok_or(FileVaultError::IncorrectDataType)?
-            .to_string_lossy()
-            .into_owned();
+    let mut reader = StreamReader::new(Box::pin(
+        field.map(|chunk| chunk.map_err(std::io::Error::other)),
+    ));
+    let new_file = service::upload(&app_state, claims.sub, &name, &mut reader, None, None).await?;
 
-        let dir = Path::new(&app_state.storage_root).join(user_id.to_string());
-
-        let _ = fs::create_dir_all(&dir)
-            .await
-            .map_err(|e| FileVaultError::FileWritingError(e.to_string()));
-
-        let file_path = dir.join(uuid::Uuid::new_v4().to_string());
-
-        let mut file_disc = fs::File::create(&file_path)
-            .await
-            .map_err(|e| FileVaultError::FileOpeningError(e.to_string()))?;
-
-        let mut hasher = Sha256::new();
-        let mut total_size: u64 = 0;
-
-        let mut get_chunk = reveive_chunk(&mut field, file_path.clone()).await?;
-
-        while let Some(chunk) = get_chunk.clone() {
-            total_size += chunk.len() as u64;
-            if total_size > app_state.max_upload_bytes {
-                let _ = fs::remove_file(&file_path).await;
-                return Err(FileVaultError::FileWritingError(
-                    "quota dépassé".to_string(),
-                ));
-            }
-            hasher.update(&chunk);
-
-            file_disc
-                .write_all(&chunk)
-                .await
-                .map_err(|e| FileVaultError::FileWritingError(e.to_string()))?;
-
-            get_chunk = reveive_chunk(&mut field, file_path.clone()).await?;
-        }
-
-        let sha256 = format!("{:x}", hasher.finalize());
-
-        let get_new_file = app_state
-            .filevault_db
-            .insert_file(
-                safe_name,
-                file_disc.metadata().await.unwrap().size() as i64,
-                sha256,
-                file_path.to_string_lossy().to_string(),
-                user_id as i32,
-            )
-            .await;
-
-        if let Err(e) = get_new_file {
-            let _ = fs::remove_dir(file_path.to_string_lossy().to_string()).await;
-            return Err(FileVaultError::DatabaseError(e.to_string()));
-        }
-
-        let new_file = get_new_file.unwrap();
-
-        publish(
-            app_state,
-            FileEvent::Uploaded {
-                file_info: new_file.clone(),
-                user_id,
-                uploaded_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            },
-            user_id as i32,
-        );
-
-        let res = UploadResponse {
-            id: new_file.id as i64,
+    Ok((
+        StatusCode::CREATED,
+        Json(UploadResponse {
+            id: i64::from(new_file.id),
             sha256: new_file.sha256,
             status: 2,
             message: "File uploaded!!!".to_string(),
             name: new_file.name,
-        };
-
-        Ok((StatusCode::CREATED, Json(res)))
-    } else {
-        Err(FileVaultError::MissingPayload)
-    }
+        }),
+    ))
 }
 
 pub async fn register(
     State(app_state): State<AppState>,
     Json(payload): Json<RegisterRequest>,
 ) -> Result<(StatusCode, Json<RegisterResponse>), FileVaultError> {
-    let user = app_state
-        .filevault_db
-        .new_user(
-            payload.username,
-            payload.fullname,
-            payload.email,
-            payload.password,
-            app_state.salt,
-        )
-        .await?;
-
-    let user_id: i64 = user.parse().unwrap();
-    let token = generate_token(user_id, &app_state.jwt_secret)?;
+    let (_, token) = service::register(
+        &app_state,
+        Registration {
+            username: payload.username,
+            fullname: payload.fullname,
+            email: payload.email,
+            password: payload.password,
+        },
+    )
+    .await?;
 
     Ok((
         StatusCode::CREATED,
@@ -218,13 +115,7 @@ pub async fn log_with_token(
     State(app_state): State<AppState>,
     Json(payload): Json<LogWithTokenRequest>,
 ) -> Result<Json<LoginResponse>, FileVaultError> {
-    let claim = verify_token(&payload.token, &app_state.jwt_secret)?;
-
-    let event = FileEvent::Logged {
-        user_id: claim.sub,
-        logged_in_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-    };
-    publish(app_state.clone(), event, claim.sub as i32);
+    service::login_with_token(&app_state, &payload.token)?;
 
     Ok(Json(LoginResponse {
         token: payload.token,
@@ -237,20 +128,7 @@ pub async fn login(
     State(app_state): State<AppState>,
     Json(payload): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, FileVaultError> {
-    let user = app_state
-        .filevault_db
-        .check_user(payload.email, payload.password)
-        .await?;
-
-    let token = generate_token(user.id as i64, &app_state.jwt_secret)?;
-    publish(
-        app_state,
-        FileEvent::Logged {
-            user_id: i64::from(user.id),
-            logged_in_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-        },
-        user.id,
-    );
+    let (_, token) = service::login(&app_state, payload.email, payload.password).await?;
     Ok(Json(LoginResponse {
         token,
         message: "user Logged in".to_string(),
@@ -264,32 +142,12 @@ pub async fn download(
     headers: HeaderMap,
     Extension(claims): Extension<Claims>,
 ) -> Result<Response, FileVaultError> {
-    let user_id = claims.sub;
+    let (meta, file) = service::download(&app_state, claims.sub, i64::from(id)).await?;
 
-    let meta = get_file_for_download(app_state.clone(), user_id, id)
-        .await
-        .map_err(|e| FileVaultError::FileOpeningError(e.to_string()))?;
-
-    let file = File_tokio::open(&meta.file_path)
-        .await
-        .map_err(|e| FileVaultError::FileOpeningError(e.to_string()))?;
-
-    let total_size = meta.size as u64;
-    let response = download_response(file, total_size, &headers).await?;
-
-    if response.status().is_success() {
-        publish(
-            app_state,
-            FileEvent::Downloaded {
-                user_id,
-                file_id: i64::from(id),
-                file_info: Some(meta),
-                downloaded_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            },
-            user_id as i32,
-        );
+    let mut response = download_response(file, meta.size as u64, &headers).await?;
+    if let Ok(sha256) = header::HeaderValue::from_str(&meta.sha256) {
+        response.headers_mut().insert("x-content-sha256", sha256);
     }
-
     Ok(response)
 }
 
@@ -355,29 +213,13 @@ pub async fn delete(
     State(app_state): State<AppState>,
     Path_axum(id): Path_axum<i32>,
     Extension(claims): Extension<Claims>,
-) -> Result<StatusCode, FileVaultError> {
-    let user_id = claims.sub;
-
-    let file_path = app_state
-        .filevault_db
-        .delete_file(id, user_id as i32)
-        .await
-        .map_err(|e| FileVaultError::ConnectionError(format!("Not find ? {e}")))?;
-
-    publish(
-        app_state,
-        FileEvent::Deleted {
-            user_id,
-            file_id: i64::from(id),
-            deleted_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-        },
-        user_id as i32,
-    );
-    if let Err(error) = fs::remove_file(file_path).await {
-        tracing::warn!(%error, id, "Failed to remove deleted file");
-    }
-
-    Ok(StatusCode::OK)
+) -> Result<Json<DeleteResponse>, FileVaultError> {
+    service::delete(&app_state, claims.sub, i64::from(id)).await?;
+    Ok(Json(DeleteResponse {
+        status: 2,
+        message: "File deleted".to_string(),
+        id: i64::from(id),
+    }))
 }
 
 pub fn parser_range(range: &str, total_size: u64) -> Option<(u64, u64)> {

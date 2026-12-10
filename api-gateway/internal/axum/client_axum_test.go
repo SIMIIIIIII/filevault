@@ -3,6 +3,8 @@ package axum
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,7 +58,7 @@ func TestUploadSendsMultipartFile(t *testing.T) {
 				addres:          server.URL + "/",
 				maxResponseSize: 1024,
 			}
-			result, err := client.Upload(context.Background(), "/tmp/example.txt", data)
+			result, err := client.Upload(context.Background(), "/tmp/example.txt", bytes.NewReader(data), int64(len(data)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +81,7 @@ func TestUploadReportsHTTPError(t *testing.T) {
 		addres:          server.URL + "/",
 		maxResponseSize: 1024,
 	}
-	_, err := client.Upload(context.Background(), "example.txt", []byte("data"))
+	_, err := client.Upload(context.Background(), "example.txt", strings.NewReader("data"), 4)
 	if err == nil || !strings.Contains(err.Error(), "400 Bad Request") {
 		t.Fatalf("expected HTTP error, got %v", err)
 	}
@@ -109,5 +111,41 @@ func TestHealthyCallsPublicHealthEndpoint(t *testing.T) {
 	}
 	if message != "Server healthy" {
 		t.Fatalf("Healthy() = %q, want %q", message, "Server healthy")
+	}
+}
+
+func TestDownloadVerifiesContentSHA256Header(t *testing.T) {
+	data := []byte("hello world")
+	sum := sha256.Sum256(data)
+
+	for name, tc := range map[string]struct {
+		header  string
+		wantErr bool
+	}{
+		"valid":   {header: hex.EncodeToString(sum[:])},
+		"wrong":   {header: hex.EncodeToString(make([]byte, 32)), wantErr: true},
+		"missing": {header: "", wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.header != "" {
+					w.Header().Set("X-Content-SHA256", tc.header)
+				}
+				_, _ = w.Write(data)
+			}))
+			defer server.Close()
+
+			client := ClientFileVaultAxum{
+				token:           "test-token",
+				conn:            *server.Client(),
+				addres:          server.URL + "/",
+				maxResponseSize: 1024,
+			}
+			var out bytes.Buffer
+			err := client.Download(context.Background(), 1, &out)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Download() error = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
 	}
 }

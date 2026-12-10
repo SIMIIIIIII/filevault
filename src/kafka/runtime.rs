@@ -4,6 +4,7 @@ use crate::{
     kafka::{
         consumer::KafkaConsumer,
         producer::{FileEvent, KafkaProducer},
+        topics::{ensure_topics, CONSUMER_GROUP, FILE_EVENTS_TOPIC},
     },
     redis::redis_cache::RedisCache,
 };
@@ -13,8 +14,10 @@ pub async fn start(
 ) -> anyhow::Result<(KafkaProducer, Option<RedisCache>)> {
     let brokers = std::env::var("KAFKA_BROKERS").unwrap_or_else(|_| "localhost:9094".into());
     let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/".into());
-    let kafka_topic = std::env::var("KAFKA_TOPIC").unwrap_or_else(|_| "file-events".into());
-    let producer = KafkaProducer::new(&brokers, "file-events")?;
+    if let Err(error) = ensure_topics(&brokers).await {
+        tracing::warn!(%error, "Kafka topics not created; relying on broker defaults");
+    }
+    let producer = KafkaProducer::new(&brokers, FILE_EVENTS_TOPIC)?;
     let cache = match RedisCache::new(&redis_url, 3600).await {
         Ok(cache) => Some(cache),
         Err(error) => {
@@ -24,8 +27,8 @@ pub async fn start(
     };
     let mut consumer = KafkaConsumer::new(
         &brokers,
-        "filevault-group",
-        &kafka_topic,
+        CONSUMER_GROUP,
+        FILE_EVENTS_TOPIC,
         runtime_mode,
         cache.clone(),
     )?;
@@ -47,44 +50,4 @@ pub fn publish(app_state: AppState, event: FileEvent, user_id: i32) {
             tracing::error!(err = %error, "Kafka publish error");
         }
     });
-}
-
-pub async fn publish_event(app_state: AppState) -> anyhow::Result<()> {
-    let list_event = app_state.filevault_db.get_events().await?;
-    let mut published: Vec<i64> = Vec::new();
-    let mut all_ids: Vec<i64> = Vec::new();
-    let mut threads = Vec::new();
-
-    for db_event in list_event {
-        let event: FileEvent = serde_json::from_value(db_event.payload)?;
-        all_ids.push(db_event.id);
-        threads.push(tokio::spawn({
-            let producer = app_state.kafka_producer.clone();
-            async move { producer.publier(&event).await }
-        }));
-    }
-
-    while !threads.is_empty() {
-        match threads.pop().unwrap().await {
-            Ok(Ok(())) => {
-                published.push(all_ids.pop().unwrap());
-            }
-            Ok(Err(e)) => {
-                tracing::error!(err = %e, "[KAFKA]: {}", e.to_string());
-                all_ids.pop();
-            }
-            Err(e) => {
-                tracing::error!(err = %e, "[KAFKA]: {}", e.to_string());
-                all_ids.pop();
-            }
-        }
-    }
-
-    if !published.is_empty() {
-        app_state
-            .filevault_db
-            .set_events_published(published)
-            .await?;
-    }
-    Ok(())
 }

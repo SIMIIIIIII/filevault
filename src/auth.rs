@@ -85,7 +85,6 @@ pub async fn build_mtls_config() -> anyhow::Result<RustlsConfig> {
         root_store.add(cert)?;
     }
 
-    // Verify if the client cetrificate was signed by my CA
     let client_verify = WebPkiClientVerifier::builder(Arc::new(root_store)).build()?;
 
     let certs =

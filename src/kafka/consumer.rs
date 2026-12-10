@@ -2,7 +2,12 @@ use std::{path::PathBuf, time::Duration};
 
 use crate::{
     cli_helpers::{get_history_test, runtime_directories, RuntimeMode},
-    kafka::{dlq::DLQ, handlers::handlers, producer::FileEvent},
+    kafka::{
+        dlq::DLQ,
+        handlers::handlers,
+        producer::{FileEvent, KafkaProducer},
+        topics::DLQ_TOPIC,
+    },
     redis::redis_cache::RedisCache,
 };
 use rdkafka::{
@@ -14,6 +19,7 @@ use rdkafka::{
 pub struct KafkaConsumer {
     consumer: StreamConsumer,
     topic: String,
+    dlq_producer: KafkaProducer,
     pub history_path: PathBuf,
     pub cache: Option<RedisCache>,
 }
@@ -34,10 +40,12 @@ impl KafkaConsumer {
             .create()?;
 
         consumer.subscribe(&[topic])?;
+        let dlq_producer = KafkaProducer::new(brokers, DLQ_TOPIC)?;
 
         Ok(Self {
             consumer,
             topic: topic.to_string(),
+            dlq_producer,
             history_path: if runtime_mode == RuntimeMode::Production {
                 PathBuf::from("log_files/history.log")
             } else {
@@ -51,8 +59,8 @@ impl KafkaConsumer {
     pub async fn start(&mut self) -> anyhow::Result<()> {
         loop {
             tracing::info!("[KAFKA]: consumer listening");
-            match tokio::time::timeout(Duration::from_secs(5), self.consumer.recv()).await {
-                Ok(Ok(message)) => {
+            match self.consumer.recv().await {
+                Ok(message) => {
                     let Some(payload) = message.payload() else {
                         tracing::warn!(topic = %self.topic, "Kafka message without payload");
                         continue;
@@ -80,10 +88,7 @@ impl KafkaConsumer {
                             Ok(_) => break,
                             Err(_) if attempt < 3 => {
                                 attempt += 1;
-                                tracing::info!(
-                                    "[KAFKA]: consumer put in sleep {}s after failed",
-                                    60
-                                );
+                                tracing::warn!(attempt, "[KAFKA]: handler failed, retrying");
                                 tokio::time::sleep(Duration::from_millis(100 << attempt)).await;
                             }
                             Err(e) => {
@@ -95,7 +100,9 @@ impl KafkaConsumer {
                                     Some(payload.to_vec()),
                                     e.to_string(),
                                 );
-                                dead_letter.send().await?;
+                                if let Err(error) = dead_letter.send(&self.dlq_producer).await {
+                                    tracing::error!(%error, "[KAFKA]: failed to send message to DLQ");
+                                }
                                 break;
                             }
                         }
@@ -103,24 +110,11 @@ impl KafkaConsumer {
 
                     self.consumer.commit_message(&message, CommitMode::Sync)?;
                 }
-                Ok(Err(err)) => {
+                Err(err) => {
                     tracing::warn!(%err, "[KAFKA]: reception error");
-                    tracing::info!("[KAFKA]: consumer put in sleep {}s after failed", 60);
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    continue;
+                    // Avoid spinning if the broker is unreachable.
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                 }
-                Err(_) => {
-                    tracing::debug!("[KAFKA]: Timeout no message received");
-                    tracing::info!("[KAFKA]: consumer put in sleep {}s after timeout", 60);
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    continue;
-                }
-            }
-
-            let strm = self.consumer.recv().await;
-
-            if strm.is_err() {
-                continue;
             }
         }
     }

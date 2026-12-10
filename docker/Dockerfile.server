@@ -16,16 +16,16 @@ COPY proto ./proto
 COPY .sqlx ./.sqlx
 COPY src ./src
 RUN cargo build --release
+
 FROM debian:trixie-slim
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
 	apt-get install -y --no-install-recommends netcat-openbsd ca-certificates && \
 	rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --chown=root:root --from=builder /app/target/release/file_vault ./file_vault-tcp
-COPY --chown=root:root pki ./pki
-RUN find ./pki -type f -exec chmod 644 {} \; && find ./pki -type d -exec chmod 755 {} \;
-RUN mkdir -p /app/server_files
-RUN mkdir -p /app/log_files
-EXPOSE 8080
-ENTRYPOINT ["./file_vault-tcp"]
-CMD ["--tcp", "--host", "0.0.0.0", "--port", "8080"]
+COPY --chown=root:root --from=builder /app/target/release/file_vault ./file_vault
+# pki/ is never copied into the image: ca.crt, server.crt and server.key
+# are mounted at runtime under /app/pki (read-only volume or Kubernetes Secret).
+RUN mkdir -p /app/server_files /app/log_files /app/pki/ca /app/pki/server
+EXPOSE 8080 8081 8082
+# The mode is chosen by the command: --tcp | --grpc | --axum --host H --port P
+ENTRYPOINT ["./file_vault"]

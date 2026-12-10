@@ -22,10 +22,26 @@ spec:
         - name: {{ .Chart.Name }}
           image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --{{ include "filevault.mode" . }}
+            - --host
+            - 0.0.0.0
+            - --port
+            - {{ include "filevault.port" . | quote }}
           ports:
             - name: https
-              containerPort: 8081
+              containerPort: {{ include "filevault.port" . }}
           env:
+            - name: BCRYPT_COST
+              value: {{ .Values.config.bcryptCost | quote }}
+            {{- with .Values.config.kafkaBrokers }}
+            - name: KAFKA_BROKERS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.redisUrl }}
+            - name: REDIS_URL
+              value: {{ . | quote }}
+            {{- end }}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

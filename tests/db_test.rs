@@ -32,4 +32,50 @@ mod tests {
         assert_eq!(key, "42");
         assert_eq!(payload, serde_json::to_value(event).unwrap());
     }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL_TEST"]
+    async fn file_changes_write_their_events_in_the_same_transaction() {
+        let db = FilevaultDB::from(RuntimeMode::Test).await.unwrap();
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&std::env::var("DATABASE_URL_TEST").unwrap())
+            .await
+            .unwrap();
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let user_id: i32 = db
+            .new_user(
+                format!("outbox-{unique}"),
+                "Outbox".into(),
+                format!("outbox-{unique}@example.com"),
+                "password".into(),
+                4,
+            )
+            .await
+            .unwrap()
+            .parse()
+            .unwrap();
+
+        let file = db
+            .insert_file("a.txt".into(), 1, "hash".into(), "path".into(), user_id)
+            .await
+            .unwrap();
+        db.delete_file(file.id, user_id).await.unwrap();
+
+        let events: Vec<(String, serde_json::Value)> =
+            sqlx::query_as("SELECT key, payload FROM outbox_events WHERE key = $1 ORDER BY id")
+                .bind(user_id.to_string())
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let kinds: Vec<&str> = events
+            .iter()
+            .map(|(_, payload)| payload["event"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["uploaded", "deleted"]);
+    }
 }

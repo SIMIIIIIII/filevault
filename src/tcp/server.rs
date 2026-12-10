@@ -29,7 +29,7 @@ pub async fn run_tcp_server(app_state: AppState) -> Result<(), FileVaultError> {
         .await
         .map_err(|e| FileVaultError::ConnectionError(e.to_string()))?;
 
-    println!("[SERVER]: TCP listening on port {}", app_state.port);
+    tracing::info!("TCP listening on port {}", app_state.port);
 
     loop {
         let permit = app_state.permits.clone().acquire_owned().await.unwrap();
@@ -52,11 +52,11 @@ pub async fn run_tcp_server(app_state: AppState) -> Result<(), FileVaultError> {
                             {
                                 Ok(Ok(tls_stream)) => tls_stream,
                                 Ok(Err(error)) => {
-                                    eprintln!("[WARN]: TCP client TLS handshake failed: {error}");
+                                    tracing::warn!(%error, "TCP client TLS handshake failed");
                                     return;
                                 }
                                 Err(_) => {
-                                    eprintln!("[WARN]: TCP client TLS handshake timed out");
+                                    tracing::warn!("TCP client TLS handshake timed out");
                                     return;
                                 }
                             };
@@ -65,7 +65,7 @@ pub async fn run_tcp_server(app_state: AppState) -> Result<(), FileVaultError> {
                             {
                                 Ok(_) => {}
                                 Err(error) => {
-                                    eprintln!("[WARN]: TCP client request failed: {error}");
+                                    tracing::warn!(%error, "TCP client request failed");
                                 }
                             }
                         });

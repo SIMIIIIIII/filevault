@@ -4,14 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
-	"os"
+	"time"
 
 	"github.com/SIMIIIII/api-gateway/filevault"
+	"github.com/SIMIIIII/api-gateway/internal/tlsconf"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -21,33 +21,46 @@ type ClientFileVaultTcp struct {
 	maxResponseSize uint64
 }
 
-func Connect(addr string, caFile string) (*ClientFileVaultTcp, error) {
-	caPEM, err := os.ReadFile(caFile)
+func Connect(ctx context.Context, addr string, opts tlsconf.Options) (*ClientFileVaultTcp, error) {
+	tlsConfig, err := opts.Config()
 	if err != nil {
-		return nil, fmt.Errorf("lire le certificat CA: %w", err)
+		return nil, err
 	}
 
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caPEM) {
-		return nil, fmt.Errorf("certificat CA invalide")
-	}
-
-	cert, err := tls.LoadX509KeyPair("../pki/client/client.crt", "../pki/client/client.key")
-	if err != nil {
-		return nil, fmt.Errorf("charger le certificat client: %w", err)
-	}
-
-	conn, err := tls.Dial("tcp", addr, &tls.Config{
-		RootCAs:      roots,
-		ServerName:   "localhost",
-		Certificates: []tls.Certificate{cert},
-	})
-
+	dialer := &tls.Dialer{Config: tlsConfig}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("connexion TLS: %w", err)
 	}
 
 	return &ClientFileVaultTcp{conn: conn, maxResponseSize: 100 * 1024 * 1024}, nil
+}
+
+func (client *ClientFileVaultTcp) Close() error {
+	return client.conn.Close()
+}
+
+func (client *ClientFileVaultTcp) bindContext(ctx context.Context) func() {
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = client.conn.SetDeadline(deadline)
+	}
+	done := make(chan struct{})
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		select {
+		case <-ctx.Done():
+			_ = client.conn.SetDeadline(time.Unix(1, 0))
+		case <-done:
+		}
+	}()
+	return func() {
+		close(done)
+		<-exited
+		if ctx.Err() == nil {
+			_ = client.conn.SetDeadline(time.Time{})
+		}
+	}
 }
 
 func (client *ClientFileVaultTcp) sendRequest(payload []byte, request filevault.RequestListTcp) error {
@@ -95,6 +108,7 @@ func (client *ClientFileVaultTcp) InvalidateToken() error {
 func (client *ClientFileVaultTcp) List(ctx context.Context,
 	page int32,
 	limit int32) (*filevault.ListResponse, error) {
+	defer client.bindContext(ctx)()
 
 	request := &filevault.ListRequest{Page: page, Limit: limit}
 
@@ -123,6 +137,8 @@ func (client *ClientFileVaultTcp) List(ctx context.Context,
 }
 
 func (client *ClientFileVaultTcp) Healthy(ctx context.Context) (string, error) {
+	defer client.bindContext(ctx)()
+
 	request := &filevault.HealthyRequest{}
 
 	payload, err := proto.Marshal(request)
@@ -151,6 +167,8 @@ func (client *ClientFileVaultTcp) Healthy(ctx context.Context) (string, error) {
 }
 
 func (client *ClientFileVaultTcp) Login(ctx context.Context, email string, password string) (string, error) {
+	defer client.bindContext(ctx)()
+
 	request := &filevault.LoginRequest{Email: email, Password: password}
 
 	payload, err := proto.Marshal(request)
@@ -181,6 +199,8 @@ func (client *ClientFileVaultTcp) Login(ctx context.Context, email string, passw
 }
 
 func (client *ClientFileVaultTcp) LoginWithToken(ctx context.Context) (string, error) {
+	defer client.bindContext(ctx)()
+
 	if client.token == "" {
 		return "", fmt.Errorf("no token stored - please log in first")
 	}
@@ -219,6 +239,8 @@ func (client *ClientFileVaultTcp) Register(
 	fullname string,
 	email string,
 	password string) (string, error) {
+	defer client.bindContext(ctx)()
+
 	request := &filevault.RegisterRequest{Username: username, Fullname: fullname, Email: email, Password: password}
 
 	payload, err := proto.Marshal(request)
@@ -250,6 +272,8 @@ func (client *ClientFileVaultTcp) Register(
 
 // Delete removes a file from the server
 func (client *ClientFileVaultTcp) Delete(ctx context.Context, fileID int64) error {
+	defer client.bindContext(ctx)()
+
 	request := &filevault.DeleteRequest{Id: fileID}
 
 	payload, err := proto.Marshal(request)
@@ -280,17 +304,15 @@ func (client *ClientFileVaultTcp) Delete(ctx context.Context, fileID int64) erro
 func (client *ClientFileVaultTcp) Upload(
 	ctx context.Context,
 	nom string,
-	data []byte) (*filevault.UploadResponse, error) {
+	r io.Reader,
+	size int64) (*filevault.UploadResponse, error) {
+	defer client.bindContext(ctx)()
 
-	if len(data) > int(client.maxResponseSize) {
+	if size < 0 || uint64(size) > client.maxResponseSize {
 		return nil, fmt.Errorf("File too long")
 	}
 
-	shaByte := sha256.Sum256(data)
-	sha := hex.EncodeToString(shaByte[:])
-	size := len(data)
-	request := &filevault.UploadMetadata{Name: nom, Size: int64(size), Sha256: sha}
-
+	request := &filevault.UploadMetadata{Name: nom, Size: size}
 	payload, err := proto.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("encoder la requête: %w", err)
@@ -300,10 +322,17 @@ func (client *ClientFileVaultTcp) Upload(
 		return nil, err
 	}
 
-	if err := writeAll(client.conn, data); err != nil {
+	hasher := sha256.New()
+	n, err := io.Copy(io.MultiWriter(client.conn, hasher), io.LimitReader(r, size+1))
+	if err == nil && n != size {
+		err = fmt.Errorf("l'entrée fait %d octets au lieu des %d annoncés", n, size)
+	}
+	if err != nil {
+		// The stream is out of sync with the server; the connection cannot be reused.
+		_ = client.conn.Close()
 		return nil, err
 	}
-	if err := writeAll(client.conn, shaByte[:]); err != nil {
+	if err := writeAll(client.conn, hasher.Sum(nil)); err != nil {
 		return nil, err
 	}
 	if err := client.receiveRequestStatus(); err != nil {
@@ -327,67 +356,66 @@ func (client *ClientFileVaultTcp) Upload(
 	return response, nil
 }
 
-// Download downloads a file from the server (server-streaming)
-func (client *ClientFileVaultTcp) Download(ctx context.Context, fileID int64) ([]byte, error) {
+func (client *ClientFileVaultTcp) Download(ctx context.Context, fileID int64, w io.Writer) error {
+	defer client.bindContext(ctx)()
+
 	request := &filevault.DownloadRequest{FileId: fileID}
 	payload, err := proto.Marshal(request)
 	if err != nil {
-		return nil, fmt.Errorf("encoder la requête: %w", err)
+		return fmt.Errorf("encoder la requête: %w", err)
 	}
 
 	if err := client.sendRequest(payload, filevault.RequestListTcp_DOWNLOAD); err != nil {
-		return nil, err
+		return err
 	}
 
 	payloadResponse, err := received(client.conn, client.maxResponseSize)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	response := &filevault.DownloadResponse{}
 	if err := proto.Unmarshal(payloadResponse, response); err != nil {
-		return nil, fmt.Errorf("décoder la réponse : %w", err)
+		return fmt.Errorf("décoder la réponse : %w", err)
 	}
 
 	if response.Status != filevault.Status_IN_PROGRESS {
-		return nil, fmt.Errorf("échec du téléchargement : %s", response.Message)
+		return fmt.Errorf("échec du téléchargement : %s", response.Message)
 	}
 	if response.Metadata == nil {
-		return nil, fmt.Errorf("métadonnées de téléchargement manquantes")
+		return fmt.Errorf("métadonnées de téléchargement manquantes")
 	}
 	if response.Metadata.Size < 0 || uint64(response.Metadata.Size) > client.maxResponseSize {
-		return nil, fmt.Errorf("File too long")
+		return fmt.Errorf("File too long")
 	}
 
-	data := make([]byte, int(response.Metadata.Size))
-	if _, err := io.ReadFull(client.conn, data); err != nil {
-		return nil, fmt.Errorf("lire les données du téléchargement : %w", err)
+	hasher := tlsconf.NewHasher()
+	if _, err := io.CopyN(hasher.Writer(w), client.conn, response.Metadata.Size); err != nil {
+		return fmt.Errorf("lire les données du téléchargement : %w", err)
 	}
 
-	shaByte := sha256.Sum256(data)
-	sha := hex.EncodeToString(shaByte[:])
 	var receivedHash [sha256.Size]byte
 	if _, err := io.ReadFull(client.conn, receivedHash[:]); err != nil {
-		return nil, fmt.Errorf("lire le hash du téléchargement : %w", err)
+		return fmt.Errorf("lire le hash du téléchargement : %w", err)
 	}
-	if receivedHash != shaByte {
-		return nil, fmt.Errorf("hash du téléchargement incorrect")
+	if hex.EncodeToString(receivedHash[:]) != hasher.Hex() {
+		return fmt.Errorf("hash du téléchargement incorrect")
 	}
-	if sha != response.Metadata.Sha256 {
-		return nil, fmt.Errorf("incorrect Sha256")
+	if err := hasher.Verify(response.Metadata.Sha256); err != nil {
+		return err
 	}
 
 	payloadResponse, err = received(client.conn, client.maxResponseSize)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	completion := &filevault.DownloadResponse{}
 	if err := proto.Unmarshal(payloadResponse, completion); err != nil {
-		return nil, fmt.Errorf("décoder la fin du téléchargement : %w", err)
+		return fmt.Errorf("décoder la fin du téléchargement : %w", err)
 	}
 	if completion.Status != filevault.Status_DONE {
-		return nil, fmt.Errorf("échec du téléchargement : %s", completion.Message)
+		return fmt.Errorf("échec du téléchargement : %s", completion.Message)
 	}
 
-	return data, nil
+	return nil
 }

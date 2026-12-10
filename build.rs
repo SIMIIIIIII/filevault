@@ -2,6 +2,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tonic_build::configure()
         .build_server(true)
         .build_client(true)
+        .type_attribute(".filevault.DeleteResponse", "#[derive(serde::Serialize)]")
         .type_attribute(".filevault.UploadResponse", "#[derive(serde::Serialize)]")
         .type_attribute(".filevault.File", "#[derive(serde::Serialize)]")
         .type_attribute(".filevault.ListResponse", "#[derive(serde::Serialize)]")

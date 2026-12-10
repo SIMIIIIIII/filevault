@@ -7,7 +7,7 @@ use rdkafka::{
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-use crate::{app_state::AppState, db::File, kafka::runtime::publish_event};
+use crate::{app_state::AppState, db::File};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -79,8 +79,15 @@ impl KafkaProducer {
         };
 
         let payload = serde_json::to_string(event)?;
+        self.send_raw(Some(cle.as_bytes()), &payload).await
+    }
 
-        let record = FutureRecord::to(&self.topic).key(&cle).payload(&payload);
+    /// Sends an already serialized payload to this producer's topic.
+    pub async fn send_raw(&self, key: Option<&[u8]>, payload: &str) -> anyhow::Result<()> {
+        let record = match key {
+            Some(key) => FutureRecord::to(&self.topic).key(key).payload(payload),
+            None => FutureRecord::to(&self.topic).payload(payload),
+        };
 
         self.producer
             .send(record, Timeout::After(Duration::from_secs(10)))
@@ -94,12 +101,10 @@ impl KafkaProducer {
         let mut attempt = 0;
 
         loop {
-            match publish_event(app_state.clone()).await {
+            match app_state.filevault_db.relay_outbox(self).await {
                 Ok(_) => {
                     attempt = 0;
-                    tracing::info!("[KAFKA]: producer put in sleep {}s after sucess", 60);
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    tracing::info!("[KAFKA]: producer listnening");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                 }
                 Err(e) => {
                     if attempt < 3 {
@@ -108,7 +113,7 @@ impl KafkaProducer {
 
                     tracing::error!(%e, "Erreur du listener");
                     tracing::info!(
-                        "[KAFKA]: producer put in sleep {}s after failed",
+                        "[KAFKA]: producer put in sleep {}ms after failed",
                         100 << attempt
                     );
                     tokio::time::sleep(Duration::from_millis(100 << attempt)).await;

@@ -69,16 +69,10 @@ mod tests {
         .await
         .unwrap();
         let file_id: i32 = sqlx::query_scalar(
-            "INSERT INTO files (user_id, name, size, file_path, sha256, nb_downloads) VALUES ($1, 'old', 1, 'path', 'hash', 7) RETURNING id",
+            "INSERT INTO files (user_id, name, size, file_path, sha256) VALUES ($1, 'old', 1, 'path', 'hash') RETURNING id",
         )
         .bind(user_id)
         .fetch_one(&pool)
-        .await
-        .unwrap();
-        sqlx::raw_sql(include_str!(
-            "../migrations/20261210170000_remove_nb_downloads.sql"
-        ))
-        .execute(&pool)
         .await
         .unwrap();
 
@@ -87,7 +81,7 @@ mod tests {
             filevault_db: filevault_db.clone(),
             jwt_secret: "test-secret".into(),
             max_upload_bytes: 1024,
-            salt: 4,
+            bcrypt_cost: 4,
             kafka_producer: KafkaProducer::new("127.0.0.1:1", "test-events").unwrap(),
             cache: None,
             log_root: PathBuf::new(),
@@ -140,12 +134,6 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::raw_sql(include_str!(
-            "../migrations/20261210170000_remove_nb_downloads.sql"
-        ))
-        .execute(&pool)
-        .await
-        .unwrap();
         let user_id: i32 = sqlx::query_scalar(
             "INSERT INTO users (username, fullname, email, password) VALUES ('u', 'u', 'u', 'x') RETURNING id"
         ).fetch_one(&pool).await.unwrap();
@@ -160,7 +148,7 @@ mod tests {
             filevault_db: filevault_db.clone(),
             jwt_secret: "test-secret".into(),
             max_upload_bytes: 1024,
-            salt: 4,
+            bcrypt_cost: 4,
             kafka_producer: KafkaProducer::new("127.0.0.1:1", "test-events").unwrap(),
             cache: Some(cache.clone()),
             log_root: PathBuf::new(),

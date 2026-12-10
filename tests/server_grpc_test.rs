@@ -25,7 +25,7 @@ mod tests {
             ),
             jwt_secret: "test-secret".into(),
             max_upload_bytes: 1024,
-            salt: 4,
+            bcrypt_cost: 4,
             kafka_producer: KafkaProducer::new("127.0.0.1:1", "test-events").unwrap(),
             cache: None,
             host: "::1".to_string(),

@@ -9,4 +9,5 @@ pub mod grpc;
 pub mod kafka;
 pub mod rate_limiter;
 pub mod redis;
+pub mod service;
 pub mod tcp;

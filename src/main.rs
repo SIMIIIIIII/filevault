@@ -14,11 +14,18 @@ use tokio::sync::Semaphore;
 
 #[tokio::main]
 async fn main() {
+    init_tracing();
     if let Err(error) = run().await {
         eprintln!("[ERROR]: {error}");
         eprintln!("{}", usage());
         std::process::exit(1);
     }
+}
+
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(filter).init();
 }
 
 async fn run() -> Result<(), String> {
@@ -28,10 +35,17 @@ async fn run() -> Result<(), String> {
 
     let jwt_secret = env::var("JWT_SECRET").map_err(|_| "JWT_SECRET wasn't defined".to_string())?;
 
-    let salt: u32 = env::var("SALT")
-        .map_err(|_| "SALT wasn't defined".to_string())?
-        .parse()
-        .unwrap();
+    let bcrypt_cost: u32 = match env::var("BCRYPT_COST") {
+        Ok(v) => v
+            .parse()
+            .map_err(|_| format!("BCRYPT_COST must be an integer, got {v:?}"))?,
+        Err(_) => 12,
+    };
+    if !(4..=31).contains(&bcrypt_cost) {
+        return Err(format!(
+            "BCRYPT_COST must be between 4 and 31, got {bcrypt_cost}"
+        ));
+    }
 
     let permits = Arc::new(Semaphore::new(64));
     let (log_root, storage_root) = runtime_directories(runtime_mode);
@@ -50,7 +64,7 @@ async fn run() -> Result<(), String> {
         filevault_db,
         kafka_producer,
         jwt_secret,
-        salt,
+        bcrypt_cost,
         cache,
         log_root,
         storage_root,

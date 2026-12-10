@@ -1,7 +1,7 @@
 #!/bin/bash
 
 set -euo pipefail
-BASE_URL="${BASE_URL:-https://127.0.0.1:8443}"
+BASE_URL="${BASE_URL:-https://127.0.0.1:8082}"
 CA_CERT='pki/ca/ca.crt'
 CLIENT_CERT='pki/client/client.crt'
 CLIENT_KEY='pki/client/client.key'

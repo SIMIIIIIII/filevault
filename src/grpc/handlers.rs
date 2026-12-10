@@ -1,10 +1,10 @@
 use std::convert::TryFrom;
-use std::path::Path;
 use std::pin::Pin;
 
-use sha2::Digest;
-use tokio::fs;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use axum::body::Bytes;
+use tokio::io::AsyncReadExt;
+use tokio_stream::StreamExt;
+use tokio_util::io::StreamReader;
 use tonic::{Request, Response, Status, Streaming};
 
 #[allow(clippy::result_large_err)]
@@ -15,25 +15,32 @@ pub mod filevault {
 use filevault::file_vault_server::FileVault;
 use filevault::*;
 
-use crate::auth::{generate_token, verify_token};
-
 use crate::app_state::AppState;
+use crate::files_vault_errors::FileVaultError;
 use crate::grpc::auth::authenticate_request;
-use crate::kafka::producer::FileEvent;
-use crate::kafka::runtime::publish;
-use crate::redis::redis_cache::get_file_for_download;
+use crate::service::{self, Registration};
 
 pub struct FileVaultService {
     pub app_state: AppState,
 }
 
-pub struct MyFile {
-    pub file: fs::File,
-    pub file_path: String,
-}
-
 pub fn cache_matches_request(file: &crate::db::File, file_id: i64, user_id: i64) -> bool {
     i64::from(file.id) == file_id && file.user_id.map(i64::from) == Some(user_id)
+}
+
+fn to_status(error: FileVaultError) -> Status {
+    let message = error.to_string();
+    match error {
+        FileVaultError::HashMismatch
+        | FileVaultError::MissingPayload
+        | FileVaultError::PacketCorrupted => Status::data_loss(message),
+        FileVaultError::IncorrectDataType => Status::invalid_argument(message),
+        FileVaultError::ConnectionError(_) => Status::unauthenticated(message),
+        FileVaultError::FileOpeningError(_) => Status::not_found(message),
+        FileVaultError::PayloadTooLarge => Status::out_of_range(message),
+        FileVaultError::Timeout(_) => Status::deadline_exceeded(message),
+        _ => Status::internal(message),
+    }
 }
 
 #[tonic::async_trait]
@@ -51,38 +58,24 @@ impl FileVault for FileVaultService {
     async fn list(&self, request: Request<ListRequest>) -> Result<Response<ListResponse>, Status> {
         let claims =
             authenticate_request(&request, &self.app_state.jwt_secret).map_err(|error| *error)?;
-        let user_id = claims.sub;
-
         let req = request.into_inner();
-        tracing::info!(user_id = user_id, "Files listing");
+        tracing::info!(user_id = claims.sub, "Files listing");
 
-        let files = self
-            .app_state
-            .filevault_db
-            .get_all_files(user_id as i32, req.limit as i64, req.page as i64)
-            .await
-            .map_err(|error| Status::internal(error.to_string()))?;
-
+        let files = service::list(
+            &self.app_state,
+            claims.sub,
+            req.limit as i64,
+            req.page as i64,
+        )
+        .await
+        .map_err(to_status)?;
         let total =
             i32::try_from(files.len()).map_err(|_| Status::internal("too many files to return"))?;
-
-        let files = files
-            .into_iter()
-            .map(|file| File {
-                id: i64::from(file.id),
-                user_id: i64::from(file.user_id.unwrap_or_default()),
-                name: file.name,
-                size: file.size,
-                sha256: file.sha256,
-                file_path: file.file_path,
-                created_at: file.created_at.timestamp(),
-            })
-            .collect();
 
         Ok(Response::new(ListResponse {
             files,
             total,
-            message: "user Logged in".to_string(),
+            message: "succes".to_string(),
             status: 2,
         }))
     }
@@ -93,34 +86,17 @@ impl FileVault for FileVaultService {
     ) -> Result<Response<DeleteResponse>, Status> {
         let claims =
             authenticate_request(&request, &self.app_state.jwt_secret).map_err(|error| *error)?;
-        let user_id = claims.sub;
+        let id = request.into_inner().id;
+        tracing::info!(user_id = claims.sub, "Files deleting");
 
-        let file_id = i32::try_from(request.into_inner().id)
-            .map_err(|_| Status::invalid_argument("file id is out of range"))?;
-
-        tracing::info!(user_id = user_id, "Files deleting");
-
-        let file_path = self
-            .app_state
-            .filevault_db
-            .delete_file(file_id, user_id as i32)
+        service::delete(&self.app_state, claims.sub, id)
             .await
-            .map_err(|e| Status::internal(e.to_string()))?;
-
-        let _ = fs::remove_file(file_path).await;
-
-        let event = FileEvent::Deleted {
-            user_id,
-            file_id: file_id as i64,
-            deleted_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-        };
-
-        publish(self.app_state.clone(), event, user_id as i32);
+            .map_err(to_status)?;
 
         Ok(Response::new(DeleteResponse {
             status: 2,
             message: "File deleted".to_string(),
-            id: file_id as i64,
+            id,
         }))
     }
 
@@ -130,129 +106,46 @@ impl FileVault for FileVaultService {
     ) -> Result<Response<UploadResponse>, Status> {
         let claims =
             authenticate_request(&request, &self.app_state.jwt_secret).map_err(|error| *error)?;
-        let user_id = claims.sub;
         let mut stream = request.into_inner();
-        let mut metadata: Option<UploadMetadata> = None;
-        let mut total_bytes = 0u64;
-        let mut hasher = sha2::Sha256::new();
 
-        let mut my_file = MyFile {
-            file: fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open("test")
-                .await
-                .map_err(|e| Status::internal(e.to_string()))?,
-            file_path: "test".to_string(),
+        let metadata = match stream.message().await?.and_then(|chunk| chunk.payload) {
+            Some(upload_chunk::Payload::Metadata(metadata)) => metadata,
+            _ => return Err(Status::data_loss("Metadata manquante")),
         };
+        tracing::info!(name = %metadata.name, size = metadata.size, "Upload started");
+        let size = u64::try_from(metadata.size).map_err(|_| Status::invalid_argument("size"))?;
 
-        while let Some(chunk) = stream.message().await? {
+        let data = stream.map(|chunk| {
+            let chunk = chunk.map_err(std::io::Error::other)?;
             match chunk.payload {
-                Some(upload_chunk::Payload::Metadata(m)) => {
-                    tracing::info!(name = %m.name, size = m.size, "Upload started");
-
-                    let safe_name = Path::new(&m.name)
-                        .file_name()
-                        .ok_or(Status::internal("Can't créate file"))?
-                        .to_string_lossy()
-                        .into_owned();
-
-                    metadata = Some(UploadMetadata {
-                        name: safe_name,
-                        size: m.size,
-                        sha256: m.sha256,
-                    });
-
-                    let dir = Path::new("server_files").join(user_id.to_string());
-
-                    fs::create_dir_all(&dir)
-                        .await
-                        .map_err(|e| Status::internal(e.to_string()))?;
-
-                    let file_path = dir.join(uuid::Uuid::new_v4().to_string());
-
-                    let _ = fs::remove_file(&my_file.file_path).await;
-                    // Allow overwriting by using File::create with truncate
-                    let file_disc = fs::OpenOptions::new()
-                        .write(true)
-                        .create(true)
-                        .truncate(true)
-                        .open(&file_path)
-                        .await
-                        .map_err(|e| Status::internal(e.to_string()))?;
-
-                    my_file = MyFile {
-                        file: file_disc,
-                        file_path: file_path.to_string_lossy().to_string(),
-                    }
-                }
-
-                Some(upload_chunk::Payload::Data(data)) => {
-                    if metadata.is_none() {
-                        let _ = fs::remove_file(my_file.file_path).await;
-                        return Err(Status::data_loss("Metada not found"));
-                    }
-                    use sha2::Digest;
-                    hasher.update(&data);
-                    total_bytes += data.len() as u64;
-
-                    if total_bytes > self.app_state.max_upload_bytes {
-                        let _ = fs::remove_file(my_file.file_path).await;
-                        return Err(Status::out_of_range("Data too long"));
-                    }
-
-                    my_file
-                        .file
-                        .write_all(&data)
-                        .await
-                        .map_err(|e| Status::internal(e.to_string()))?;
-                }
-                None => {}
+                Some(upload_chunk::Payload::Data(data)) => Ok(Bytes::from(data)),
+                _ => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "expected a data chunk",
+                )),
             }
-        }
+        });
+        let mut reader = StreamReader::new(data);
+        let sha256 = (!metadata.sha256.is_empty()).then_some(metadata.sha256.as_str());
 
-        let metadata = metadata.ok_or_else(|| Status::data_loss("Metadata manquante"))?;
-
-        let sha256 = hex::encode(hasher.finalize());
-        if !metadata.sha256.is_empty() && metadata.sha256 != sha256 {
-            let _ = fs::remove_file(&my_file.file_path).await;
-            return Err(Status::data_loss("SHA-256 invalide"));
-        }
-
-        if metadata.size != total_bytes as i64 {
-            let _ = fs::remove_file(&my_file.file_path).await;
-            return Err(Status::data_loss("invalid size"));
-        }
-
-        let res = self
-            .app_state
-            .filevault_db
-            .insert_file(
-                metadata.name,
-                metadata.size,
-                sha256.clone(),
-                my_file.file_path,
-                user_id as i32,
-            )
-            .await
-            .map_err(|error| Status::internal(error.to_string()))?;
-
-        tracing::info!(octets = total_bytes, sha256 = sha256, "Upload done");
-
-        let event = FileEvent::Uploaded {
-            file_info: res.clone(),
-            user_id,
-            uploaded_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-        };
-        publish(self.app_state.clone(), event, user_id as i32);
+        let file = service::upload(
+            &self.app_state,
+            claims.sub,
+            &metadata.name,
+            &mut reader,
+            Some(size),
+            sha256,
+        )
+        .await
+        .map_err(to_status)?;
+        tracing::info!(octets = file.size, sha256 = %file.sha256, "Upload done");
 
         Ok(Response::new(UploadResponse {
-            id: res.id as i64,
-            sha256: res.sha256,
+            id: i64::from(file.id),
+            sha256: file.sha256,
             status: 2,
             message: "File uploaded!!!".to_string(),
-            name: res.name,
+            name: file.name,
         }))
     }
 
@@ -263,15 +156,7 @@ impl FileVault for FileVaultService {
         let req = request.into_inner();
         tracing::info!("Login");
 
-        let claim = verify_token(&req.token, &self.app_state.jwt_secret)
-            .map_err(|error| Status::internal(error.to_string()))?;
-
-        let event = FileEvent::Logged {
-            user_id: claim.sub,
-            logged_in_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-        };
-
-        publish(self.app_state.clone(), event, claim.sub as i32);
+        service::login_with_token(&self.app_state, &req.token).map_err(to_status)?;
 
         Ok(Response::new(LoginResponse {
             token: req.token,
@@ -287,22 +172,9 @@ impl FileVault for FileVaultService {
         let req = request.into_inner();
         tracing::info!("Login");
 
-        let user = self
-            .app_state
-            .filevault_db
-            .check_user(req.email, req.password)
+        let (_, token) = service::login(&self.app_state, req.email, req.password)
             .await
-            .map_err(|error| Status::internal(error.to_string()))?;
-
-        let token = generate_token(user.id as i64, &self.app_state.jwt_secret.to_string())
-            .map_err(|error| Status::internal(error.to_string()))?;
-
-        let event = FileEvent::Logged {
-            user_id: user.id as i64,
-            logged_in_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-        };
-
-        publish(self.app_state.clone(), event, user.id as i32);
+            .map_err(to_status)?;
 
         Ok(Response::new(LoginResponse {
             token,
@@ -318,25 +190,17 @@ impl FileVault for FileVaultService {
         let req = request.into_inner();
         tracing::info!("Registering");
 
-        let hash_pwd = bcrypt::hash(req.password, bcrypt::DEFAULT_COST)
-            .map_err(|error| Status::internal(error.to_string()))?;
-
-        let user = self
-            .app_state
-            .filevault_db
-            .new_user(
-                req.username,
-                req.fullname,
-                req.email,
-                hash_pwd,
-                self.app_state.salt,
-            )
-            .await
-            .map_err(|error| Status::internal(error.to_string()))?;
-
-        let user_id: i64 = user.parse().unwrap();
-        let token = generate_token(user_id, &self.app_state.jwt_secret)
-            .map_err(|error| Status::internal(error.to_string()))?;
+        let (_, token) = service::register(
+            &self.app_state,
+            Registration {
+                username: req.username,
+                fullname: req.fullname,
+                email: req.email,
+                password: req.password,
+            },
+        )
+        .await
+        .map_err(to_status)?;
 
         Ok(Response::new(RegisterResponse {
             token,
@@ -346,7 +210,7 @@ impl FileVault for FileVaultService {
     }
 
     type DownloadStream =
-        Pin<Box<dyn tokio_stream::Stream<Item = Result<DataChunk, Status>> + Send>>;
+        Pin<Box<dyn tokio_stream::Stream<Item = Result<DownloadReply, Status>> + Send>>;
 
     async fn download(
         &self,
@@ -354,30 +218,27 @@ impl FileVault for FileVaultService {
     ) -> Result<Response<Self::DownloadStream>, Status> {
         let claims =
             authenticate_request(&request, &self.app_state.jwt_secret).map_err(|error| *error)?;
-        let user_id = claims.sub;
+        let file_id = request.into_inner().file_id;
+        tracing::info!(user_id = claims.sub, file_id, "Files download");
 
-        let req = request.into_inner();
-        tracing::info!(user_id = user_id, "Files listing");
-
-        let file_id = req.file_id;
-
-        let db_file_id = i32::try_from(file_id)
-            .map_err(|_| Status::invalid_argument("file id is out of range"))?;
-        let file_info = get_file_for_download(self.app_state.clone(), user_id, db_file_id)
+        let (file_info, mut file) = service::download(&self.app_state, claims.sub, file_id)
             .await
-            .map_err(|error| Status::internal(error.to_string()))?;
+            .map_err(to_status)?;
 
-        let event = FileEvent::Downloaded {
-            user_id,
-            file_id,
-            file_info: Some(file_info.clone()),
-            downloaded_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        let header = DownloadReply {
+            payload: Some(download_reply::Payload::Header(DownloadResponse {
+                status: filevault::Status::Done as i32,
+                message: String::new(),
+                metadata: Some(UploadMetadata {
+                    name: file_info.name,
+                    size: file_info.size,
+                    sha256: file_info.sha256,
+                }),
+            })),
         };
 
         let stream = async_stream::try_stream! {
-            let mut file = tokio::fs::File::open(
-                file_info.file_path
-            ).await.map_err(|e| Status::not_found(e.to_string()))?;
+            yield header;
 
             let mut buf = vec![0u8; 64 * 1024];
             let mut offset = 0i64;
@@ -387,19 +248,24 @@ impl FileVault for FileVaultService {
                     .map_err(|e| Status::internal(e.to_string()))?;
 
                 if n == 0 { break; }
-                yield DataChunk {
-                    data: buf[..n].to_vec(),
-                    offset,
-                    last: false,
+                yield DownloadReply {
+                    payload: Some(download_reply::Payload::Chunk(DataChunk {
+                        data: buf[..n].to_vec(),
+                        offset,
+                        last: false,
+                    })),
                 };
                 offset += n as i64;
             }
 
-            yield DataChunk { data: vec![], offset, last: true };
-
+            yield DownloadReply {
+                payload: Some(download_reply::Payload::Chunk(DataChunk {
+                    data: vec![],
+                    offset,
+                    last: true,
+                })),
+            };
         };
-
-        publish(self.app_state.clone(), event, user_id as i32);
 
         Ok(Response::new(Box::pin(stream)))
     }

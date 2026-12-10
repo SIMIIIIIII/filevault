@@ -1,30 +1,38 @@
+x-server: &server
+  image: filevault-server:local
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile.server
+  volumes:
+    - server_files:/app/server_files:z
+    - log_files:/app/log_files:z
+    - ../pki/ca/ca.crt:/app/pki/ca/ca.crt:ro,z
+    - ../pki/server/server.crt:/app/pki/server/server.crt:ro,z
+    - ../pki/server/server.key:/app/pki/server/server.key:ro,z
+  environment:
+    DATABASE_URL: postgresql://filevault:${DB_PASSWORD:?DB_PASSWORD must be set}@db:5432/filevault
+    JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+    BCRYPT_COST: ${BCRYPT_COST:-12}
+    KAFKA_BROKERS: kafka:9092
+    REDIS_URL: redis://redis:6379/
+  depends_on:
+    db:
+      condition: service_healthy
+    kafka:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  networks:
+    - filevault-net
+  restart: unless-stopped
+
 services:
   tcp:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.tcp
+    <<: *server
     container_name: filevault-tcp
+    command: ["--tcp", "--host", "0.0.0.0", "--port", "8080"]
     ports:
       - "8080:8080"
-    volumes:
-      - server_files:/app/server_files
-      - log_files:/app/log_files
-    environment:
-      DATABASE_URL: postgresql://filevault:${DB_PASSWORD:-changeme}@db:5432/filevault
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
-      SALT: ${SALT:-12345}
-      KAFKA_BROKERS: kafka:9092
-      REDIS_URL: redis://redis:6379/
-    depends_on:
-      db:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - filevault-net
-    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "nc -z localhost 8080 || exit 1"]
       interval: 10s
@@ -32,68 +40,27 @@ services:
       retries: 3
       start_period: 30s
 
-  axum:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.axum
-    container_name: filevault-axum
+  grpc:
+    <<: *server
+    container_name: filevault-grpc
+    command: ["--grpc", "--host", "0.0.0.0", "--port", "8081"]
     ports:
-      - "8082:8082"
-    volumes:
-      - server_files:/app/server_files
-      - log_files:/app/log_files
-      - ../pki:/app/pki:ro,z
-    environment:
-      DATABASE_URL: postgresql://filevault:${DB_PASSWORD:-changeme}@db:5432/filevault
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
-      SALT: ${SALT:-12345}
-      KAFKA_BROKERS: kafka:9092
-      REDIS_URL: redis://redis:6379/
-    depends_on:
-      db:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - filevault-net
-    restart: unless-stopped
+      - "8081:8081"
     healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 8082 || exit 1"]
+      test: ["CMD-SHELL", "nc -z localhost 8081 || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 3
       start_period: 30s
 
-  grpc:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.grpc
-    container_name: filevault-grpc
+  axum:
+    <<: *server
+    container_name: filevault-axum
+    command: ["--axum", "--host", "0.0.0.0", "--port", "8082"]
     ports:
-      - "8081:8081"
-    volumes:
-      - server_files:/app/server_files
-      - log_files:/app/log_files
-    environment:
-      DATABASE_URL: postgresql://filevault:${DB_PASSWORD:-changeme}@db:5432/filevault
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
-      SALT: ${SALT:-12345}
-      KAFKA_BROKERS: kafka:9092
-      REDIS_URL: redis://redis:6379/
-    depends_on:
-      db:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - filevault-net
-    restart: unless-stopped
+      - "8082:8082"
     healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 8081 || exit 1"]
+      test: ["CMD-SHELL", "nc -z localhost 8082 || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -104,7 +71,7 @@ services:
     container_name: filevault-db
     environment:
       POSTGRES_USER: filevault
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
       POSTGRES_DB: filevault
     ports:
       - "5433:5432"

@@ -1,27 +1,26 @@
-use std::path::PathBuf;
-
-use sha2::{Digest, Sha256};
 use tokio::{
     fs,
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncRead, AsyncReadExt},
     time::{timeout, Duration},
 };
 
 use crate::{
     app_state::AppState,
-    auth::{generate_token, verify_token},
+    auth::verify_token,
+    db,
     files_vault_errors::FileVaultError,
     grpc::handlers::filevault::{
-        DeleteResponse, File, ListResponse, LoginResponse, RegisterResponse, RequestListTcp,
+        DeleteResponse, ListResponse, LoginResponse, RegisterResponse, RequestListTcp,
         UploadMetadata,
     },
-    kafka::{producer::FileEvent, runtime::publish},
-    redis::redis_cache::get_file_for_download,
+    service::{self, Registration},
     tcp::buffer_helpers::{
         get_connexion_data, get_delete_data, get_download_data, get_list_data, get_log_token,
         get_register_data, get_upload_data,
     },
 };
+
+const DIGEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Handlers {
     user_id: Option<i64>,
@@ -30,16 +29,6 @@ pub struct Handlers {
     is_connected: bool,
     pub metadata_timeout: Duration,
     pub reading_timeout: Duration,
-}
-
-pub struct DownloadedMetadata {
-    pub file_id: i64,
-    pub offset: i64,
-    pub length: i64,
-    pub file_path: String,
-    pub sha256: String,
-    pub size: i64,
-    pub filename: String,
 }
 
 impl Handlers {
@@ -98,45 +87,24 @@ impl Handlers {
     where
         R: AsyncReadExt + Unpin,
     {
-        let user_id: i64;
-        let token: String;
-
-        if login_method == RequestListTcp::Login {
+        let (user_id, token) = if login_method == RequestListTcp::Login {
             let request_data = timeout(self.metadata_timeout, get_connexion_data(buffer))
                 .await
                 .map_err(|e| FileVaultError::Timeout(e.to_string()))??;
-
-            user_id = i64::from(
-                self.app_state
-                    .filevault_db
-                    .check_user(request_data.email, request_data.password)
-                    .await?
-                    .id,
-            );
-
-            token = generate_token(user_id, &self.app_state.jwt_secret)?;
+            service::login(&self.app_state, request_data.email, request_data.password).await?
         } else if login_method == RequestListTcp::LoginWithToken {
             let request_data = timeout(self.metadata_timeout, get_log_token(buffer))
                 .await
                 .map_err(|e| FileVaultError::Timeout(e.to_string()))??;
-
-            user_id = verify_token(&request_data.token, &self.app_state.jwt_secret)?.sub;
-            token = request_data.token;
+            let user_id = service::login_with_token(&self.app_state, &request_data.token)?;
+            (user_id, request_data.token)
         } else {
-            return Err(FileVaultError::IncorrectDataType)?;
+            return Err(FileVaultError::IncorrectDataType);
         };
 
         self.token = Some(token.clone());
         self.user_id = Some(user_id);
         self.is_connected = true;
-        publish(
-            self.app_state.clone(),
-            FileEvent::Logged {
-                user_id,
-                logged_in_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            },
-            self.user_id.unwrap() as i32,
-        );
         Ok(LoginResponse {
             token,
             status: 2,
@@ -152,20 +120,16 @@ impl Handlers {
             .await
             .map_err(|e| FileVaultError::Timeout(e.to_string()))??;
 
-        let user: String = self
-            .app_state
-            .filevault_db
-            .new_user(
-                request_data.username,
-                request_data.fullname,
-                request_data.email,
-                request_data.password,
-                self.app_state.salt,
-            )
-            .await?;
-
-        let user_id: i64 = user.parse().unwrap();
-        let token = generate_token(user_id, &self.app_state.jwt_secret)?;
+        let (user_id, token) = service::register(
+            &self.app_state,
+            Registration {
+                username: request_data.username,
+                fullname: request_data.fullname,
+                email: request_data.email,
+                password: request_data.password,
+            },
+        )
+        .await?;
         self.token = Some(token.clone());
         self.user_id = Some(user_id);
         self.is_connected = true;
@@ -186,31 +150,15 @@ impl Handlers {
             .await
             .map_err(|e| FileVaultError::Timeout(e.to_string()))??;
 
-        let list_file = self
-            .app_state
-            .filevault_db
-            .get_all_files(
-                self.user_id.unwrap() as i32,
-                request_data.limit as i64,
-                request_data.page as i64,
-            )
-            .await
-            .map_err(|e| FileVaultError::DatabaseError(e.to_string()))?;
-
-        let total = i32::try_from(list_file.len())
+        let files = service::list(
+            &self.app_state,
+            self.user_id.unwrap(),
+            request_data.limit as i64,
+            request_data.page as i64,
+        )
+        .await?;
+        let total = i32::try_from(files.len())
             .map_err(|_| FileVaultError::DatabaseError("To many files".to_string()))?;
-        let files = list_file
-            .into_iter()
-            .map(|file| File {
-                id: i64::from(file.id),
-                user_id: i64::from(file.user_id.unwrap_or_default()),
-                name: file.name,
-                size: file.size,
-                sha256: file.sha256,
-                file_path: file.file_path,
-                created_at: file.created_at.timestamp(),
-            })
-            .collect();
 
         Ok(ListResponse {
             files,
@@ -223,7 +171,7 @@ impl Handlers {
     pub async fn download<R>(
         &mut self,
         buffer: &mut R,
-    ) -> Result<DownloadedMetadata, FileVaultError>
+    ) -> Result<(db::File, fs::File), FileVaultError>
     where
         R: AsyncReadExt + Unpin,
     {
@@ -233,32 +181,7 @@ impl Handlers {
             .await
             .map_err(|e| FileVaultError::Timeout(e.to_string()))??;
 
-        let file_id =
-            i32::try_from(request_data.file_id).map_err(|_| FileVaultError::IncorrectDataType)?;
-        let get_file =
-            get_file_for_download(self.app_state.clone(), self.user_id.unwrap(), file_id)
-                .await
-                .map_err(|e| FileVaultError::DatabaseError(e.to_string()))?;
-
-        publish(
-            self.app_state.clone(),
-            FileEvent::Downloaded {
-                user_id: self.user_id.unwrap(),
-                file_id: i64::from(file_id),
-                file_info: Some(get_file.clone()),
-                downloaded_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            },
-            self.user_id.unwrap() as i32,
-        );
-        Ok(DownloadedMetadata {
-            file_id: get_file.id as i64,
-            offset: request_data.offset,
-            file_path: get_file.file_path,
-            length: request_data.length,
-            sha256: get_file.sha256,
-            size: get_file.size,
-            filename: get_file.name,
-        })
+        service::download(&self.app_state, self.user_id.unwrap(), request_data.file_id).await
     }
 
     pub async fn upload<R>(&mut self, buffer: &mut R) -> Result<UploadMetadata, FileVaultError>
@@ -278,12 +201,15 @@ impl Handlers {
         self.verify_token_valide()?;
         let id = timeout(self.metadata_timeout, get_delete_data(buffer))
             .await
-            .map_err(|e| FileVaultError::Timeout(e.to_string()))??;
+            .map_err(|e| FileVaultError::Timeout(e.to_string()))??
+            .id;
+
+        service::delete(&self.app_state, self.user_id.unwrap(), id).await?;
 
         Ok(DeleteResponse {
             status: 2,
             message: "File deleted".to_string(),
-            id: id.id,
+            id,
         })
     }
 
@@ -299,71 +225,38 @@ impl Handlers {
         RequestListTcp::try_from(i32::from(value)).map_err(|_| FileVaultError::IncorrectDataType)
     }
 
-    pub async fn write_data<S>(
+    /// Reads `metadata.size` bytes followed by their SHA-256 digest, then records the file.
+    /// Nothing is kept if the data is short or the digest differs.
+    pub async fn receive_upload<R>(
         &self,
-        reader: &mut BufReader<S>,
-        file: &mut fs::File,
-        path: PathBuf,
-        data_size: u64,
-    ) -> Result<u64, FileVaultError>
+        reader: &mut R,
+        metadata: &UploadMetadata,
+    ) -> Result<db::File, FileVaultError>
     where
-        S: AsyncRead + Unpin,
+        R: AsyncRead + Unpin,
     {
-        let mut chunk = [0u8; 1024];
-        let mut hasher = Sha256::new();
-        let mut remaining = data_size;
-        const IO_TIMEOUT: Duration = Duration::from_secs(30);
+        let user_id = self
+            .user_id
+            .ok_or_else(|| FileVaultError::ConnectionError("token manquant".into()))?;
+        service::safe_name(&metadata.name)?;
+        let size = u64::try_from(metadata.size).map_err(|_| FileVaultError::PacketCorrupted)?;
 
-        let mut total_size: u64 = 0;
+        let mut limited = (&mut *reader).take(size);
+        let stored = service::store(&self.app_state, user_id, &mut limited, Some(size)).await?;
 
-        while remaining > 0 {
-            let to_read = usize::min(remaining as usize, chunk.len());
-            let read_bytes = timeout(IO_TIMEOUT, reader.read(&mut chunk[..to_read]))
-                .await
-                .map_err(|_| FileVaultError::Timeout(IO_TIMEOUT.as_secs().to_string()))?
-                .map_err(|_| FileVaultError::MissingPayload)?;
-
-            if read_bytes == 0 {
-                return Err(FileVaultError::MissingPayload);
-            }
-
-            total_size += read_bytes as u64;
-
-            if total_size > self.app_state.max_upload_bytes {
-                fs::remove_file(path)
-                    .await
-                    .map_err(|_| FileVaultError::HashMismatch)?;
-                return Err(FileVaultError::PacketCorrupted);
-            }
-
-            file.write_all(&chunk[..read_bytes])
-                .await
-                .map_err(|e| FileVaultError::FileWritingError(e.to_string()))?;
-            hasher.update(&chunk[..read_bytes]);
-            remaining -= read_bytes as u64;
+        let mut received = [0u8; 32];
+        let digest_read = timeout(DIGEST_TIMEOUT, reader.read_exact(&mut received)).await;
+        if !matches!(digest_read, Ok(Ok(_))) {
+            stored.discard().await;
+            return Err(FileVaultError::MissingPayload);
         }
-
-        let digest = hasher.finalize();
-        let mut computed_hash = [0u8; 32];
-        computed_hash.copy_from_slice(&digest);
-
-        let mut received_hash = [0u8; 32];
-        reader
-            .read_exact(&mut received_hash)
-            .await
-            .map_err(|_| FileVaultError::MissingPayload)?;
-
-        if received_hash != computed_hash {
-            fs::remove_file(path)
-                .await
-                .map_err(|_| FileVaultError::HashMismatch)?;
+        if hex::encode(received) != stored.sha256 {
+            stored.discard().await;
             return Err(FileVaultError::HashMismatch);
         }
 
-        file.flush()
+        stored
+            .commit(&self.app_state, user_id, &metadata.name)
             .await
-            .map_err(|e| FileVaultError::FileWritingError(e.to_string()))?;
-
-        Ok(total_size)
     }
 }

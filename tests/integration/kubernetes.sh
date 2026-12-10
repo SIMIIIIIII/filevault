@@ -112,7 +112,7 @@ helm upgrade --install filevault "$root/charts/filevault" \
     --set-string image.tag=local --set image.pullPolicy=Never \
     --wait --timeout 180s
 kubectl -n "$namespace" rollout status deployment/filevault-filevault --timeout=180s
-kubectl -n "$namespace" port-forward --address 127.0.0.1 svc/filevault-filevault :8443 > "$workdir/port-forward.log" 2>&1 &
+kubectl -n "$namespace" port-forward --address 127.0.0.1 svc/filevault-filevault :8082 > "$workdir/port-forward.log" 2>&1 &
 port_forward_pid=$!
 for i in $(seq 1 30); do
     if ! kill -0 "$port_forward_pid" 2>/dev/null; then

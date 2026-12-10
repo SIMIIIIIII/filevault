@@ -2,13 +2,11 @@ package grpc
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"io"
-	"os"
 
 	filevault "github.com/SIMIIIII/api-gateway/filevault"
+	"github.com/SIMIIIII/api-gateway/internal/tlsconf"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
@@ -22,32 +20,16 @@ type ClientFileVaultGrcp struct {
 }
 
 // Connexion avec mTLS vers le serveur Rust
-func Connect(addr, caFile, certFile, keyFile string) (*ClientFileVaultGrcp, error) {
-	caPEM, err := os.ReadFile(caFile)
+func Connect(addr string, opts tlsconf.Options) (*ClientFileVaultGrcp, error) {
+	tlsConfig, err := opts.Config()
 	if err != nil {
-		return nil, fmt.Errorf("lire le certificat CA: %w", err)
+		return nil, err
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caPEM) {
-		return nil, fmt.Errorf("certificat CA invalide")
-	}
-
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-	if err != nil {
-		return nil, fmt.Errorf("charger le certificat client: %w", err)
-	}
-
-	creds := credentials.NewTLS(&tls.Config{
-		RootCAs:      roots,
-		ServerName:   "localhost",
-		Certificates: []tls.Certificate{cert},
-	})
 
 	conn, err := grpc.NewClient(
 		addr,
-		grpc.WithTransportCredentials(creds),
+		grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
 	)
-
 	if err != nil {
 		return nil, fmt.Errorf("connexion gRPC: %w", err)
 	}
@@ -135,17 +117,19 @@ func (c *ClientFileVaultGrcp) List(
 	return listFiles, nil
 }
 
-// Upload en client-streaming vers le serveur Rust
+// Upload en client-streaming vers le serveur Rust; r doit fournir exactement size octets.
 func (c *ClientFileVaultGrcp) Upload(
 	ctx context.Context,
 	nom string,
-	data []byte) (*filevault.UploadResponse, error) {
+	r io.Reader,
+	size int64) (*filevault.UploadResponse, error) {
 
-	if len(data) > int(c.max_upload_bytes) {
+	if size < 0 || uint64(size) > c.max_upload_bytes {
 		return nil, fmt.Errorf("Data too long")
 	}
 
-	// Add token to request metadata with Bearer format
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+c.token)
 
 	stream, err := c.client.Upload(ctx)
@@ -153,37 +137,42 @@ func (c *ClientFileVaultGrcp) Upload(
 		return nil, err
 	}
 
-	// 1. Envoyer les métadonnées
 	err = stream.Send(&filevault.UploadChunk{
 		Payload: &filevault.UploadChunk_Metadata{
-			Metadata: &filevault.UploadMetadata{
-				Name: nom,
-				Size: int64(len(data)),
-			},
+			Metadata: &filevault.UploadMetadata{Name: nom, Size: size},
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	// 2. Envoyer les données par chunks de 64KB
-	chunkSize := 64 * 1024
-	for i := 0; i < len(data); i += chunkSize {
-		end := i + chunkSize
-		if end > len(data) {
-			end = len(data)
+	buf := make([]byte, 64*1024)
+	var sent int64
+	src := io.LimitReader(r, size+1)
+	for {
+		n, readErr := src.Read(buf)
+		if n > 0 {
+			sent += int64(n)
+			if sent > size {
+				return nil, fmt.Errorf("input is larger than the announced size %d", size)
+			}
+			if err := stream.Send(&filevault.UploadChunk{
+				Payload: &filevault.UploadChunk_Data{Data: buf[:n]},
+			}); err != nil {
+				return nil, err
+			}
 		}
-		err = stream.Send(&filevault.UploadChunk{
-			Payload: &filevault.UploadChunk_Data{
-				Data: data[i:end],
-			},
-		})
-		if err != nil {
-			return nil, err
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return nil, fmt.Errorf("read input: %w", readErr)
 		}
 	}
+	if sent != size {
+		return nil, fmt.Errorf("input is shorter than the announced size: %d of %d bytes", sent, size)
+	}
 
-	// 3. Fermer le stream et récupérer la réponse
 	return stream.CloseAndRecv()
 }
 
@@ -229,38 +218,61 @@ func (c *ClientFileVaultGrcp) Delete(ctx context.Context, fileID int64) error {
 	return nil
 }
 
-// Download downloads a file from the server (server-streaming)
-func (c *ClientFileVaultGrcp) Download(ctx context.Context, fileID int64) ([]byte, error) {
-	// Add token to request metadata with Bearer format
+func (c *ClientFileVaultGrcp) Download(ctx context.Context, fileID int64, w io.Writer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+c.token)
 
-	stream, err := c.client.Download(ctx, &filevault.DownloadRequest{
-		FileId: fileID,
-	})
-
+	stream, err := c.client.Download(ctx, &filevault.DownloadRequest{FileId: fileID})
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	var data []byte
-	var total_size int
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	header := first.GetHeader()
+	if header == nil {
+		return fmt.Errorf("first download message is not the metadata")
+	}
+	if header.Status == filevault.Status_FAILURE {
+		return fmt.Errorf("download failed: %s", header.Message)
+	}
+	if header.Metadata == nil {
+		return fmt.Errorf("download metadata missing")
+	}
+	if header.Metadata.Size < 0 || uint64(header.Metadata.Size) > c.max_upload_bytes {
+		return fmt.Errorf("Data too long")
+	}
 
+	hasher := tlsconf.NewHasher()
+	out := hasher.Writer(w)
+	var total int64
 	for {
-		chunk, err := stream.Recv()
+		msg, err := stream.Recv()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return err
+		}
+		chunk := msg.GetChunk()
+		if chunk == nil {
+			return fmt.Errorf("unexpected download message")
 		}
 
-		total_size += len(chunk.Data)
-		if total_size > int(c.max_upload_bytes) {
-			return nil, fmt.Errorf("Data too long")
+		total += int64(len(chunk.Data))
+		if total > header.Metadata.Size {
+			return fmt.Errorf("received more data than the announced size")
 		}
-
-		data = append(data, chunk.Data...)
+		if _, err := out.Write(chunk.Data); err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
+	}
+	if total != header.Metadata.Size {
+		return fmt.Errorf("incomplete download: %d of %d bytes", total, header.Metadata.Size)
 	}
 
-	return data, nil
+	return hasher.Verify(header.Metadata.Sha256)
 }

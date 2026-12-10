@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgPoolOptions, Pool, Postgres};
 
 use crate::{
-    cli_helpers::RuntimeMode, files_vault_errors::FileVaultError, kafka::producer::FileEvent,
+    cli_helpers::RuntimeMode,
+    files_vault_errors::FileVaultError,
+    kafka::producer::{FileEvent, KafkaProducer},
 };
 
 #[derive(Debug, sqlx::FromRow, Serialize, Deserialize, Clone)]
@@ -21,12 +23,6 @@ pub struct File {
 pub struct CheckUser {
     pub id: i32,
     pub password: String,
-}
-
-pub struct DBEvent {
-    pub id: i64,
-    pub key: String,
-    pub payload: serde_json::Value,
 }
 
 #[derive(Clone)]
@@ -118,10 +114,7 @@ impl FilevaultDB {
         .fetch_one(&mut *tx)
         .await?;
 
-        println!("[SERVER] File inserted with id={}", res.id);
-        tx.commit().await?;
-
-        Ok(File {
+        let file = File {
             id: res.id,
             name: res.name,
             size: res.size,
@@ -129,7 +122,19 @@ impl FilevaultDB {
             user_id: Some(user_id),
             file_path: res.file_path,
             sha256: res.sha256,
-        })
+        };
+
+        let event = FileEvent::Uploaded {
+            file_info: file.clone(),
+            user_id: i64::from(user_id),
+            uploaded_at: now_string(),
+        };
+        insert_outbox_event(&mut tx, &event, user_id).await?;
+
+        tracing::info!(file_id = file.id, "file inserted");
+        tx.commit().await?;
+
+        Ok(file)
     }
 
     pub async fn delete_file(&self, id: i32, user_id: i32) -> Result<String, sqlx::Error> {
@@ -145,7 +150,14 @@ impl FilevaultDB {
         )
         .fetch_one(&mut *tx)
         .await?;
-        println!("[SERVER]: File deleted with id={id}");
+        let event = FileEvent::Deleted {
+            user_id: i64::from(user_id),
+            file_id: i64::from(id),
+            deleted_at: now_string(),
+        };
+        insert_outbox_event(&mut tx, &event, user_id).await?;
+
+        tracing::info!(file_id = id, "file deleted");
         tx.commit().await?;
         Ok(file_path.file_path)
     }
@@ -184,7 +196,7 @@ impl FilevaultDB {
         fullname: String,
         email: String,
         password: String,
-        salt: u32,
+        bcrypt_cost: u32,
     ) -> Result<String, FileVaultError> {
         let mut tx = self
             .pool
@@ -192,9 +204,11 @@ impl FilevaultDB {
             .await
             .map_err(|e| FileVaultError::DatabaseError(e.to_string()))?;
 
-        let hash_password = bcrypt::hash(password, salt)
-            .map_err(|e| FileVaultError::ConnectionError(e.to_string()))
-            .unwrap();
+        let hash_password =
+            tokio::task::spawn_blocking(move || bcrypt::hash(password, bcrypt_cost))
+                .await
+                .map_err(|e| FileVaultError::ConnectionError(e.to_string()))?
+                .map_err(|e| FileVaultError::ConnectionError(e.to_string()))?;
 
         let id = sqlx::query!(
             "INSERT INTO users (username, fullname, email, password)
@@ -215,61 +229,87 @@ impl FilevaultDB {
         tx.commit()
             .await
             .map_err(|e| FileVaultError::DatabaseError(e.to_string()))?;
-        println!("[SERVER]: User created with id={id}");
+        tracing::info!(user_id = id, "user created");
         Ok(user_id)
     }
 
     pub async fn insert_event(&self, event: FileEvent, user_id: i32) -> anyhow::Result<()> {
-        let key = user_id.to_string();
-        let payload = serde_json::to_value(event)?;
         let mut tx = self.pool.begin().await?;
-
-        sqlx::query!(
-            "INSERT INTO outbox_events (key, payload)
-            VALUES ($1, $2)",
-            key,
-            payload
-        )
-        .execute(&mut *tx)
-        .await?;
-
+        insert_outbox_event(&mut tx, &event, user_id).await?;
         tx.commit().await?;
 
         Ok(())
     }
 
-    pub async fn get_events(&self) -> anyhow::Result<Vec<DBEvent>> {
-        let events = sqlx::query_as!(
-            DBEvent,
-            "SELECT id, key, payload
+    pub async fn relay_outbox(&self, producer: &KafkaProducer) -> anyhow::Result<usize> {
+        let mut tx = self.pool.begin().await?;
+
+        let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+            .bind(OUTBOX_RELAY_LOCK)
+            .fetch_one(&mut *tx)
+            .await?;
+        if !locked {
+            return Ok(0);
+        }
+
+        let rows = sqlx::query_as::<_, (i64, serde_json::Value)>(
+            "SELECT id, payload
             FROM outbox_events
             WHERE published_at IS NULL
             ORDER BY id
             LIMIT 100
-            FOR UPDATE SKIP LOCKED
-            "
+            FOR UPDATE SKIP LOCKED",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
 
-        Ok(events)
-    }
+        let mut done: Vec<i64> = Vec::with_capacity(rows.len());
+        let mut failure = None;
+        for (id, payload) in rows {
+            let event: FileEvent = match serde_json::from_value(payload) {
+                Ok(event) => event,
+                Err(error) => {
+                    failure = Some(anyhow::Error::from(error));
+                    break;
+                }
+            };
+            if let Err(error) = producer.publier(&event).await {
+                failure = Some(error);
+                break;
+            }
+            done.push(id);
+        }
 
-    pub async fn set_events_published(&self, events_ids: Vec<i64>) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
-        let ids = events_ids.as_slice();
-        sqlx::query!(
-            "UPDATE outbox_events
-            SET published_at = now()
-            WHERE id = ANY($1);
-            ",
-            ids
-        )
-        .execute(&mut *tx)
-        .await?;
-
+        if !done.is_empty() {
+            sqlx::query("UPDATE outbox_events SET published_at = now() WHERE id = ANY($1)")
+                .bind(&done)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
 
-        Ok(())
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(done.len()),
+        }
     }
+}
+
+const OUTBOX_RELAY_LOCK: i64 = 0x6669_6c65_7661_756c;
+
+fn now_string() -> String {
+    chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+async fn insert_outbox_event(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    event: &FileEvent,
+    user_id: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO outbox_events (key, payload) VALUES ($1, $2)")
+        .bind(user_id.to_string())
+        .bind(serde_json::to_value(event).map_err(|e| sqlx::Error::Encode(Box::new(e)))?)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }

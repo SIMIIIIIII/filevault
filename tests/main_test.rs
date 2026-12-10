@@ -4,7 +4,7 @@ async fn run_without_secrets(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_file_vault"))
         .args(args)
         .env_remove("JWT_SECRET")
-        .env_remove("SALT")
+        .env_remove("BCRYPT_COST")
         .output()
         .await
         .expect("failed to run binary")
