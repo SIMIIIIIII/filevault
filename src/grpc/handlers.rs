@@ -21,6 +21,7 @@ use crate::app_state::AppState;
 use crate::grpc::auth::authenticate_request;
 use crate::kafka::producer::FileEvent;
 use crate::kafka::runtime::publish;
+use crate::redis::redis_cache::get_file_for_download;
 
 pub struct FileVaultService {
     pub app_state: AppState,
@@ -75,7 +76,6 @@ impl FileVault for FileVaultService {
                 sha256: file.sha256,
                 file_path: file.file_path,
                 created_at: file.created_at.timestamp(),
-                nb_downloads: file.nb_downloads,
             })
             .collect();
 
@@ -361,31 +361,9 @@ impl FileVault for FileVaultService {
 
         let file_id = req.file_id;
 
-        let cached_file = if let Some(cache) = &self.app_state.cache {
-            match cache.get(file_id).await {
-                Ok(file) => file.filter(|file| cache_matches_request(file, file_id, user_id)),
-                Err(error) => {
-                    tracing::warn!(%error, file_id, "Redis lookup failed; falling back to PostgreSQL");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let mut file_info = match cached_file {
-            Some(file) => file,
-            None => self
-                .app_state
-                .filevault_db
-                .get_file(user_id as i32, file_id as i32)
-                .await
-                .map_err(|error| Status::internal(error.to_string()))?,
-        };
-
-        file_info.nb_downloads = self
-            .app_state
-            .filevault_db
-            .update_nb_download(user_id as i32, file_id as i32)
+        let db_file_id = i32::try_from(file_id)
+            .map_err(|_| Status::invalid_argument("file id is out of range"))?;
+        let file_info = get_file_for_download(self.app_state.clone(), user_id, db_file_id)
             .await
             .map_err(|error| Status::internal(error.to_string()))?;
 

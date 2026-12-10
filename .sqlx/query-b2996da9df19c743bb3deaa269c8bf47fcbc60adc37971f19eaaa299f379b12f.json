@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT *\n        FROM files\n        WHERE id = $1\n        AND user_id = $2\n        ",
+  "query": "SELECT *\n            FROM files\n            WHERE id = $1\n            AND user_id = $2\n            ",
   "describe": {
     "columns": [
       {
@@ -61,5 +61,5 @@
       false
     ]
   },
-  "hash": "6bd30490d366388c787da6feab3b910e23f303ec065fdb4f09576f351d144c24"
+  "hash": "b2996da9df19c743bb3deaa269c8bf47fcbc60adc37971f19eaaa299f379b12f"
 }

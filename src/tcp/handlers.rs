@@ -132,7 +132,7 @@ impl Handlers {
         publish(
             self.app_state.clone(),
             FileEvent::Logged {
-                user_id: i64::from(user_id),
+                user_id,
                 logged_in_at: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             },
             self.user_id.unwrap() as i32,
@@ -209,7 +209,6 @@ impl Handlers {
                 sha256: file.sha256,
                 file_path: file.file_path,
                 created_at: file.created_at.timestamp(),
-                nb_downloads: file.nb_downloads,
             })
             .collect();
 

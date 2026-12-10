@@ -19,7 +19,8 @@ message File {
     string sha256 = 5;
     string file_path = 6;
     int64 created_at = 7; // Unix timestamp
-    int64 nb_downloads= 8;
+    reserved 8;
+    reserved "nb_downloads";
 }
 
 //Message User

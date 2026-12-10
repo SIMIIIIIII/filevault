@@ -21,12 +21,11 @@ mod tests {
             user_id: Some(34),
             file_path: "test".into(),
             sha256: String::new(),
-            nb_downloads: 1,
         };
         cache.invalidate(i64::from(file.id)).await.unwrap();
 
-        for count in [1, 2] {
-            file.nb_downloads = count;
+        for name in ["first", "refreshed"] {
+            file.name = name.into();
             handlers(
                 history.clone(),
                 FileEvent::Downloaded {
@@ -40,7 +39,7 @@ mod tests {
             .await
             .unwrap();
             let cached = cache.get(i64::from(file.id)).await.unwrap().unwrap();
-            assert_eq!(cached.nb_downloads, count);
+            assert_eq!(cached.name, name);
             assert_eq!(cached.user_id, file.user_id);
             assert_eq!(cached.file_path, file.file_path);
         }
@@ -76,7 +75,6 @@ mod tests {
             user_id: Some(34),
             file_path: "test".into(),
             sha256: "hash".into(),
-            nb_downloads: 0,
         };
         handlers(
             history.clone(),

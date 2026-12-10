@@ -6,16 +6,35 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
+    use file_vault::grpc::handlers::filevault::{
+        DownloadResponse, HealthyResponse, RequestTypeResponse,
+    };
     use file_vault::{
         app_state::AppState, cli_helpers::RuntimeMode, db::FilevaultDB,
-        files_vault_errors::FileVaultError, grpc::handlers::filevault::RequestListTcp,
-        kafka::producer::KafkaProducer, rate_limiter::RateLimitState,
-        tcp::client_manager::manage_client,
+        grpc::handlers::filevault::RequestListTcp, kafka::producer::KafkaProducer,
+        rate_limiter::RateLimitState, tcp::client_manager::manage_client,
     };
+    use prost::Message;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         sync::Semaphore,
     };
+
+    async fn read_frame<R: AsyncReadExt + Unpin>(client: &mut R) -> Vec<u8> {
+        let mut size = [0; std::mem::size_of::<usize>()];
+        client.read_exact(&mut size).await.unwrap();
+        let mut frame = vec![0; usize::from_be_bytes(size)];
+        client.read_exact(&mut frame).await.unwrap();
+        frame
+    }
+
+    async fn assert_healthy<R: AsyncReadExt + Unpin>(client: &mut R) {
+        let ack = RequestTypeResponse::decode(read_frame(client).await.as_slice()).unwrap();
+        assert_eq!(ack.status, 2);
+        let health = HealthyResponse::decode(read_frame(client).await.as_slice()).unwrap();
+        assert_eq!(health.status, 2);
+        assert_eq!(health.message, "Server Healthy!!");
+    }
 
     fn test_state() -> AppState {
         AppState {
@@ -52,11 +71,7 @@ mod tests {
                 .write_u8(RequestListTcp::Healthy as u8)
                 .await
                 .unwrap();
-            let mut size = [0; std::mem::size_of::<usize>()];
-            client.read_exact(&mut size).await.unwrap();
-            let mut response = vec![0; usize::from_be_bytes(size)];
-            client.read_exact(&mut response).await.unwrap();
-            assert_eq!(response, b"Healthy!!!");
+            assert_healthy(&mut client).await;
         }
         drop(client);
         assert!(task.await.unwrap().is_ok());
@@ -78,24 +93,18 @@ mod tests {
                 .write_u8(RequestListTcp::Healthy as u8)
                 .await
                 .unwrap();
-            let mut size = [0; std::mem::size_of::<usize>()];
-            client.read_exact(&mut size).await.unwrap();
-            let mut response = vec![0; usize::from_be_bytes(size)];
-            client.read_exact(&mut response).await.unwrap();
-            assert_eq!(response, b"Healthy!!!");
+            assert_healthy(&mut client).await;
         }
 
         client
             .write_u8(RequestListTcp::Healthy as u8)
             .await
             .unwrap();
-        let mut response = Vec::new();
-        client.read_to_end(&mut response).await.unwrap();
-        assert_eq!(response, b"rate limit exceeded");
-        assert!(matches!(
-            task.await.unwrap(),
-            Err(FileVaultError::TcpSendingError(_))
-        ));
+        let rejection =
+            RequestTypeResponse::decode(read_frame(&mut client).await.as_slice()).unwrap();
+        assert_eq!(rejection.status, 3);
+        assert_eq!(rejection.message, "rate limit exceeded");
+        assert!(task.await.unwrap().is_ok());
     }
 
     #[tokio::test]
@@ -111,9 +120,10 @@ mod tests {
             .write_u8(RequestListTcp::Download as u8)
             .await
             .unwrap();
-        assert!(matches!(
-            task.await.unwrap(),
-            Err(FileVaultError::ConnectionError(_))
-        ));
+        let ack = RequestTypeResponse::decode(read_frame(&mut client).await.as_slice()).unwrap();
+        assert_eq!(ack.status, 2);
+        let response = DownloadResponse::decode(read_frame(&mut client).await.as_slice()).unwrap();
+        assert_eq!(response.status, 3);
+        assert!(task.await.unwrap().is_ok());
     }
 }

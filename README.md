@@ -170,6 +170,10 @@ and delete publish events asynchronously; the consumer records history and
 updates or invalidates cached file metadata. If Redis is unavailable at
 startup, the server continues without the cache.
 
+The migration removing `nb_downloads` permanently deletes existing download
+counts. File metadata responses no longer include this field; protobuf field
+number 8 is reserved for compatibility.
+
 For authenticated TCP operations, send a login or register request followed by
 file requests on the same connection. Closing the connection ends the session.
 

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM files\n        WHERE id = $1\n        AND user_id = $2\n        RETURNING file_path",
+  "query": "DELETE FROM files\n            WHERE id = $1\n            AND user_id = $2\n            RETURNING file_path",
   "describe": {
     "columns": [
       {
@@ -19,5 +19,5 @@
       false
     ]
   },
-  "hash": "cea3c29d70a5608e3d5e6ed58f908ca97a9083a2f16c3e6bc9933ac8f9c30713"
+  "hash": "f02df4687220ab7be7fa74b11031834027c4750dd7519780b8541c6081b8f703"
 }

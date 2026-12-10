@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT * FROM files WHERE (id = $1 AND user_id = $2)",
+  "query": "INSERT INTO files (name, size, sha256, file_path, user_id)\n            VALUES ($1, $2, $3, $4, $5)\n            RETURNING id, sha256, name, size, created_at, file_path",
   "describe": {
     "columns": [
       {
@@ -10,8 +10,8 @@
       },
       {
         "ordinal": 1,
-        "name": "user_id",
-        "type_info": "Int4"
+        "name": "sha256",
+        "type_info": "Text"
       },
       {
         "ordinal": 2,
@@ -25,28 +25,21 @@
       },
       {
         "ordinal": 4,
-        "name": "file_path",
-        "type_info": "Text"
+        "name": "created_at",
+        "type_info": "Timestamptz"
       },
       {
         "ordinal": 5,
-        "name": "sha256",
+        "name": "file_path",
         "type_info": "Text"
-      },
-      {
-        "ordinal": 6,
-        "name": "nb_downloads",
-        "type_info": "Int8"
-      },
-      {
-        "ordinal": 7,
-        "name": "created_at",
-        "type_info": "Timestamptz"
       }
     ],
     "parameters": {
       "Left": [
-        "Int4",
+        "Text",
+        "Int8",
+        "Text",
+        "Text",
         "Int4"
       ]
     },
@@ -56,10 +49,8 @@
       false,
       false,
       false,
-      false,
-      false,
       false
     ]
   },
-  "hash": "7c6698a76c9daeeb22052308fee89e3eef2af1a7eac027732535a7a16daba0e8"
+  "hash": "217076c9280029254f09934d2aa3345da050c2ec6fa8bb187a15e4a3b7119c70"
 }

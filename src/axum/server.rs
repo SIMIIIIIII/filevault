@@ -20,9 +20,9 @@ pub async fn run_axum_server(app_state: AppState) -> anyhow::Result<()> {
 
     let addr: SocketAddr =
         if app_state.host.clone().contains(':') && !app_state.host.starts_with('[') {
-            format!("[{}]:{}", app_state.host, app_state.host).parse()?
+            format!("[{}]:{}", app_state.host, app_state.port).parse()?
         } else {
-            format!("{}:{}", app_state.host, app_state.host).parse()?
+            format!("{}:{}", app_state.host, app_state.port).parse()?
         };
 
     tracing::info!("FileVault HTTPS started on https://{addr}");

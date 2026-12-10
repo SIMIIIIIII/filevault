@@ -218,32 +218,34 @@ func (client *ClientFileVaultTcp) Register(
 	username string,
 	fullname string,
 	email string,
-	password string) error {
+	password string) (string, error) {
 	request := &filevault.RegisterRequest{Username: username, Fullname: fullname, Email: email, Password: password}
 
 	payload, err := proto.Marshal(request)
 	if err != nil {
-		return fmt.Errorf("encoder la requête: %w", err)
+		return "", fmt.Errorf("encoder la requête: %w", err)
 	}
 
 	if err := client.sendRequest(payload, filevault.RequestListTcp_REGISTER); err != nil {
-		return err
+		return "", err
 	}
 
 	payloadResponse, err := received(client.conn, client.maxResponseSize)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	response := &filevault.RegisterResponse{}
 	if err := proto.Unmarshal(payloadResponse, response); err != nil {
-		return fmt.Errorf("décoder la réponse : %w", err)
+		return "", fmt.Errorf("décoder la réponse : %w", err)
 	}
 
 	if response.Status != filevault.Status_DONE {
-		return fmt.Errorf("échec de l'inscription : %s", response.Message)
+		return "", fmt.Errorf("échec de l'inscription : %s", response.Message)
 	}
-	return nil
+
+	client.token = response.Token
+	return response.Token, nil
 }
 
 // Delete removes a file from the server

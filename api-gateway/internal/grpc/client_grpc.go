@@ -188,7 +188,7 @@ func (c *ClientFileVaultGrcp) Upload(
 }
 
 // Register creates a new user account
-func (c *ClientFileVaultGrcp) Register(ctx context.Context, username string, fullname string, email string, password string) error {
+func (c *ClientFileVaultGrcp) Register(ctx context.Context, username string, fullname string, email string, password string) (string, error) {
 	resp, err := c.client.Register(ctx, &filevault.RegisterRequest{
 		Username: username,
 		Fullname: fullname,
@@ -197,14 +197,16 @@ func (c *ClientFileVaultGrcp) Register(ctx context.Context, username string, ful
 	})
 
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if resp.Status != 2 {
-		return fmt.Errorf("registration failed with status: %d", resp.Status)
+		return "", fmt.Errorf("registration failed with status: %d", resp.Status)
 	}
 
-	return nil
+	c.token = resp.Token
+
+	return c.token, nil
 }
 
 // Delete removes a file from the server
@@ -221,7 +223,7 @@ func (c *ClientFileVaultGrcp) Delete(ctx context.Context, fileID int64) error {
 	}
 
 	if resp.Status == filevault.Status_FAILURE {
-		return fmt.Errorf(resp.Message)
+		return fmt.Errorf("%s", resp.Message)
 	}
 
 	return nil

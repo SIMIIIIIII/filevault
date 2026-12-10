@@ -25,15 +25,8 @@ pub async fn get_file_for_download(
         None
     };
 
-    let mut file = match cached {
-        Some(file) => file,
-        None => app_state.filevault_db.get_file(db_user_id, file_id).await?,
-    };
-    file.nb_downloads = app_state
-        .filevault_db
-        .update_nb_download(db_user_id, file_id)
-        .await?;
-    Ok(file)
+    let database_file = app_state.filevault_db.get_file(db_user_id, file_id).await?;
+    Ok(cached.unwrap_or(database_file))
 }
 
 #[derive(Clone)]

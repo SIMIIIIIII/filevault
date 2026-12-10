@@ -24,7 +24,7 @@ func Login(reader *bufio.Reader, client *Client) error {
 	}
 
 	client.token = token
-	fmt.Println("TOKEN = ", client.token)
+	fmt.Println("You're connected to FileDrop!!!")
 
 	return nil
 }
@@ -46,7 +46,15 @@ func Register(reader *bufio.Reader, client *Client) error {
 	password, _ := reader.ReadString('\n')
 	password = strings.TrimSpace(password)
 
-	return client.Register(context.Background(), username, fullname, email, password)
+	token, err := client.Register(context.Background(), username, fullname, email, password)
+	if err != nil {
+		return err
+	}
+
+	client.token = token
+	fmt.Println("You're connected to FileDrop!!!")
+
+	return nil
 }
 
 func List(reader *bufio.Reader, client *Client) error {
@@ -78,8 +86,8 @@ func List(reader *bufio.Reader, client *Client) error {
 	fmt.Printf("\nTotal files: %d\n", listFiles.Total)
 	fmt.Println("\n--- Files ---")
 	for _, file := range listFiles.Files {
-		fmt.Printf("ID: %d | Name: %s | Size: %d bytes | Downloads: %d | SHA256: %s\n",
-			file.Id, file.Name, file.Size, file.NbDownloads, file.Sha256[:16]+"...")
+		fmt.Printf("ID: %d | Name: %s | Size: %d bytes | SHA256: %s\n",
+			file.Id, file.Name, file.Size, file.Sha256[:16]+"...")
 	}
 
 	return nil

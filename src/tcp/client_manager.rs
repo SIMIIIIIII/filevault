@@ -103,7 +103,7 @@ where
         };
     }
 
-    return res;
+    res
 }
 
 async fn download<S>(
@@ -194,14 +194,14 @@ where
         );
     }
 
-    return (
+    (
         DownloadResponse {
             status: 1,
             message: "Downloading in progress".to_string(),
             metadata: Some(download_metadata),
         },
         Some(data),
-    );
+    )
 }
 
 pub async fn manage_client<S>(
@@ -239,7 +239,7 @@ where
             request_status.status = 3;
             return write_and_flush(
                 &mut writer,
-                &request_status.encode_to_vec().as_bytes(),
+                request_status.encode_to_vec().as_bytes(),
                 request_status.encoded_len(),
             )
             .await;
@@ -256,7 +256,7 @@ where
                 request_status.status = 3;
                 return write_and_flush(
                     &mut writer,
-                    &request_status.encode_to_vec().as_bytes(),
+                    request_status.encode_to_vec().as_bytes(),
                     request_status.encoded_len(),
                 )
                 .await;
@@ -266,7 +266,7 @@ where
                 request_status.status = 3;
                 return write_and_flush(
                     &mut writer,
-                    &request_status.encode_to_vec().as_bytes(),
+                    request_status.encode_to_vec().as_bytes(),
                     request_status.encoded_len(),
                 )
                 .await;
@@ -278,15 +278,14 @@ where
         request_status.message = "Valid request".to_string();
 
         writer
-            .write_all(&request_status.encoded_len().to_be_bytes().as_bytes())
+            .write_all(request_status.encoded_len().to_be_bytes().as_bytes())
             .await
             .map_err(|e| FileVaultError::TcpSendingError(e.to_string()))?;
 
         writer
-            .write_all(&request_status.encode_to_vec().as_bytes())
+            .write_all(request_status.encode_to_vec().as_bytes())
             .await
             .map_err(|e| FileVaultError::TcpSendingError(e.to_string()))?;
-
 
         match request_type {
             RequestListTcp::Healthy => {
@@ -545,7 +544,7 @@ where
                     app_state_copy,
                     FileEvent::Deleted {
                         user_id: handler.get_user_id().unwrap(),
-                        file_id: i64::from(res.id),
+                        file_id: res.id,
                         deleted_at: Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                     },
                     handler.get_user_id().unwrap() as i32,

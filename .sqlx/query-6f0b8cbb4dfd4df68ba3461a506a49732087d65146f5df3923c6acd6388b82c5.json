@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT *\n        FROM files\n        WHERE user_id = $1\n        ORDER BY created_at DESC\n        LIMIT $2 OFFSET $3\n        ",
+  "query": "SELECT id, user_id, name, size, file_path, sha256, created_at\n            FROM files\n            WHERE id = $1\n            AND user_id = $2\n            ",
   "describe": {
     "columns": [
       {
@@ -35,11 +35,6 @@
       },
       {
         "ordinal": 6,
-        "name": "nb_downloads",
-        "type_info": "Int8"
-      },
-      {
-        "ordinal": 7,
         "name": "created_at",
         "type_info": "Timestamptz"
       }
@@ -47,8 +42,7 @@
     "parameters": {
       "Left": [
         "Int4",
-        "Int8",
-        "Int8"
+        "Int4"
       ]
     },
     "nullable": [
@@ -58,9 +52,8 @@
       false,
       false,
       false,
-      false,
       false
     ]
   },
-  "hash": "3c8d3659294be7d758cb8ab511b297fc6dd0d57025be507a8630684a96f0e387"
+  "hash": "6f0b8cbb4dfd4df68ba3461a506a49732087d65146f5df3923c6acd6388b82c5"
 }

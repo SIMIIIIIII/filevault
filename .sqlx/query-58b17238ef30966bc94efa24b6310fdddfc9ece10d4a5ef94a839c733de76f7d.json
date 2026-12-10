@@ -1,28 +1,25 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, password FROM users WHERE email = $1",
+  "query": "INSERT INTO users (username, fullname, email, password)\n            VALUES ($1, $2, $3, $4)\n            RETURNING id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
         "name": "id",
         "type_info": "Int4"
-      },
-      {
-        "ordinal": 1,
-        "name": "password",
-        "type_info": "Text"
       }
     ],
     "parameters": {
       "Left": [
+        "Text",
+        "Text",
+        "Text",
         "Text"
       ]
     },
     "nullable": [
-      false,
       false
     ]
   },
-  "hash": "b3de938995c744adfb9171880990e92f295faf8618cf0f5650d91c9067be6821"
+  "hash": "58b17238ef30966bc94efa24b6310fdddfc9ece10d4a5ef94a839c733de76f7d"
 }

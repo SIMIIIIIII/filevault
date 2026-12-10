@@ -16,7 +16,6 @@ pub struct File {
     pub user_id: Option<i32>,
     pub file_path: String,
     pub sha256: String,
-    pub nb_downloads: i64,
 }
 
 pub struct CheckUser {
@@ -67,7 +66,7 @@ impl FilevaultDB {
 
         sqlx::query_as!(
             File,
-            "SELECT *
+            "SELECT id, user_id, name, size, file_path, sha256, created_at
             FROM files
             WHERE user_id = $1
             ORDER BY created_at DESC
@@ -84,7 +83,7 @@ impl FilevaultDB {
     pub async fn get_file(&self, user_id: i32, file_id: i32) -> Result<File, sqlx::Error> {
         sqlx::query_as!(
             File,
-            "SELECT *
+            "SELECT id, user_id, name, size, file_path, sha256, created_at
             FROM files
             WHERE id = $1
             AND user_id = $2
@@ -94,26 +93,6 @@ impl FilevaultDB {
         )
         .fetch_one(&self.pool)
         .await
-    }
-
-    pub async fn update_nb_download(&self, user_id: i32, file_id: i32) -> Result<i64, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
-
-        let nb_downloads = sqlx::query_scalar::<_, i64>(
-            "UPDATE files
-            SET nb_downloads = nb_downloads + 1
-            WHERE id = $1
-            AND user_id = $2
-            RETURNING nb_downloads",
-        )
-        .bind(file_id)
-        .bind(user_id)
-        .fetch_one(&mut *tx)
-        .await?;
-
-        tx.commit().await?;
-
-        Ok(nb_downloads)
     }
 
     pub async fn insert_file(
@@ -129,7 +108,7 @@ impl FilevaultDB {
         let res = sqlx::query!(
             "INSERT INTO files (name, size, sha256, file_path, user_id)
             VALUES ($1, $2, $3, $4, $5)
-            RETURNING id, sha256, name, size, created_at, file_path, nb_downloads",
+            RETURNING id, sha256, name, size, created_at, file_path",
             name,
             size as i64,
             sha256,
@@ -149,7 +128,6 @@ impl FilevaultDB {
             created_at: res.created_at,
             user_id: Some(user_id),
             file_path: res.file_path,
-            nb_downloads: res.nb_downloads,
             sha256: res.sha256,
         })
     }

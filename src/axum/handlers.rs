@@ -74,7 +74,6 @@ pub async fn lists(
             sha256: file.sha256,
             file_path: file.file_path,
             created_at: file.created_at.timestamp(),
-            nb_downloads: file.nb_downloads,
         })
         .collect();
 

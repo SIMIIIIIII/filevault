@@ -148,7 +148,6 @@ type File struct {
 	Sha256        string                 `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
 	FilePath      string                 `protobuf:"bytes,6,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
 	CreatedAt     int64                  `protobuf:"varint,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"` // Unix timestamp
-	NbDownloads   int64                  `protobuf:"varint,8,opt,name=nb_downloads,json=nbDownloads,proto3" json:"nb_downloads,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -228,13 +227,6 @@ func (x *File) GetFilePath() string {
 func (x *File) GetCreatedAt() int64 {
 	if x != nil {
 		return x.CreatedAt
-	}
-	return 0
-}
-
-func (x *File) GetNbDownloads() int64 {
-	if x != nil {
-		return x.NbDownloads
 	}
 	return 0
 }
@@ -1375,7 +1367,7 @@ var File_filevault_proto protoreflect.FileDescriptor
 
 const file_filevault_proto_rawDesc = "" +
 	"\n" +
-	"\x0ffilevault.proto\x12\tfilevault\"\xce\x01\n" +
+	"\x0ffilevault.proto\x12\tfilevault\"\xbf\x01\n" +
 	"\x04File\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\x03R\x06userId\x12\x12\n" +
@@ -1384,8 +1376,7 @@ const file_filevault_proto_rawDesc = "" +
 	"\x06sha256\x18\x05 \x01(\tR\x06sha256\x12\x1b\n" +
 	"\tfile_path\x18\x06 \x01(\tR\bfilePath\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\a \x01(\x03R\tcreatedAt\x12!\n" +
-	"\fnb_downloads\x18\b \x01(\x03R\vnbDownloads\"\x9f\x01\n" +
+	"created_at\x18\a \x01(\x03R\tcreatedAtJ\x04\b\b\x10\tR\fnb_downloads\"\x9f\x01\n" +
 	"\x04User\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x1a\n" +
 	"\bfullname\x18\x02 \x01(\tR\bfullname\x12\x1a\n" +

@@ -17,7 +17,8 @@ pub fn build_router(state: AppState) -> Router {
     let limiter = Arc::new(Mutex::new(RateLimitState::new()));
 
     let protected_routes = Router::new()
-        .route("/list", get(lists).post(upload))
+        .route("/list", get(lists))
+        .route("/", post(upload))
         .route("/files/:id", get(download).delete(delete))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
