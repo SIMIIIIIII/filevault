@@ -19,12 +19,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	FileVault_List_FullMethodName     = "/filevault.FileVault/List"
-	FileVault_Delete_FullMethodName   = "/filevault.FileVault/Delete"
-	FileVault_Upload_FullMethodName   = "/filevault.FileVault/Upload"
-	FileVault_Download_FullMethodName = "/filevault.FileVault/Download"
-	FileVault_Login_FullMethodName    = "/filevault.FileVault/Login"
-	FileVault_Register_FullMethodName = "/filevault.FileVault/Register"
+	FileVault_List_FullMethodName         = "/filevault.FileVault/List"
+	FileVault_Delete_FullMethodName       = "/filevault.FileVault/Delete"
+	FileVault_Upload_FullMethodName       = "/filevault.FileVault/Upload"
+	FileVault_Download_FullMethodName     = "/filevault.FileVault/Download"
+	FileVault_Login_FullMethodName        = "/filevault.FileVault/Login"
+	FileVault_Register_FullMethodName     = "/filevault.FileVault/Register"
+	FileVault_Healthy_FullMethodName      = "/filevault.FileVault/Healthy"
+	FileVault_LogWithToken_FullMethodName = "/filevault.FileVault/LogWithToken"
 )
 
 // FileVaultClient is the client API for FileVault service.
@@ -36,9 +38,11 @@ type FileVaultClient interface {
 	List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListResponse, error)
 	Delete(ctx context.Context, in *DeleteRequest, opts ...grpc.CallOption) (*DeleteResponse, error)
 	Upload(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[UploadChunk, UploadResponse], error)
-	Download(ctx context.Context, in *DownloadRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DataChunk], error)
+	Download(ctx context.Context, in *DownloadRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DownloadReply], error)
 	Login(ctx context.Context, in *LoginRequest, opts ...grpc.CallOption) (*LoginResponse, error)
 	Register(ctx context.Context, in *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error)
+	Healthy(ctx context.Context, in *HealthyRequest, opts ...grpc.CallOption) (*HealthyResponse, error)
+	LogWithToken(ctx context.Context, in *LogWithTokenRequest, opts ...grpc.CallOption) (*LoginResponse, error)
 }
 
 type fileVaultClient struct {
@@ -82,13 +86,13 @@ func (c *fileVaultClient) Upload(ctx context.Context, opts ...grpc.CallOption) (
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type FileVault_UploadClient = grpc.ClientStreamingClient[UploadChunk, UploadResponse]
 
-func (c *fileVaultClient) Download(ctx context.Context, in *DownloadRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DataChunk], error) {
+func (c *fileVaultClient) Download(ctx context.Context, in *DownloadRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DownloadReply], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &FileVault_ServiceDesc.Streams[1], FileVault_Download_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[DownloadRequest, DataChunk]{ClientStream: stream}
+	x := &grpc.GenericClientStream[DownloadRequest, DownloadReply]{ClientStream: stream}
 	if err := x.ClientStream.SendMsg(in); err != nil {
 		return nil, err
 	}
@@ -99,7 +103,7 @@ func (c *fileVaultClient) Download(ctx context.Context, in *DownloadRequest, opt
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type FileVault_DownloadClient = grpc.ServerStreamingClient[DataChunk]
+type FileVault_DownloadClient = grpc.ServerStreamingClient[DownloadReply]
 
 func (c *fileVaultClient) Login(ctx context.Context, in *LoginRequest, opts ...grpc.CallOption) (*LoginResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -121,6 +125,26 @@ func (c *fileVaultClient) Register(ctx context.Context, in *RegisterRequest, opt
 	return out, nil
 }
 
+func (c *fileVaultClient) Healthy(ctx context.Context, in *HealthyRequest, opts ...grpc.CallOption) (*HealthyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HealthyResponse)
+	err := c.cc.Invoke(ctx, FileVault_Healthy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *fileVaultClient) LogWithToken(ctx context.Context, in *LogWithTokenRequest, opts ...grpc.CallOption) (*LoginResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LoginResponse)
+	err := c.cc.Invoke(ctx, FileVault_LogWithToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // FileVaultServer is the server API for FileVault service.
 // All implementations must embed UnimplementedFileVaultServer
 // for forward compatibility.
@@ -130,9 +154,11 @@ type FileVaultServer interface {
 	List(context.Context, *ListRequest) (*ListResponse, error)
 	Delete(context.Context, *DeleteRequest) (*DeleteResponse, error)
 	Upload(grpc.ClientStreamingServer[UploadChunk, UploadResponse]) error
-	Download(*DownloadRequest, grpc.ServerStreamingServer[DataChunk]) error
+	Download(*DownloadRequest, grpc.ServerStreamingServer[DownloadReply]) error
 	Login(context.Context, *LoginRequest) (*LoginResponse, error)
 	Register(context.Context, *RegisterRequest) (*RegisterResponse, error)
+	Healthy(context.Context, *HealthyRequest) (*HealthyResponse, error)
+	LogWithToken(context.Context, *LogWithTokenRequest) (*LoginResponse, error)
 	mustEmbedUnimplementedFileVaultServer()
 }
 
@@ -152,7 +178,7 @@ func (UnimplementedFileVaultServer) Delete(context.Context, *DeleteRequest) (*De
 func (UnimplementedFileVaultServer) Upload(grpc.ClientStreamingServer[UploadChunk, UploadResponse]) error {
 	return status.Error(codes.Unimplemented, "method Upload not implemented")
 }
-func (UnimplementedFileVaultServer) Download(*DownloadRequest, grpc.ServerStreamingServer[DataChunk]) error {
+func (UnimplementedFileVaultServer) Download(*DownloadRequest, grpc.ServerStreamingServer[DownloadReply]) error {
 	return status.Error(codes.Unimplemented, "method Download not implemented")
 }
 func (UnimplementedFileVaultServer) Login(context.Context, *LoginRequest) (*LoginResponse, error) {
@@ -160,6 +186,12 @@ func (UnimplementedFileVaultServer) Login(context.Context, *LoginRequest) (*Logi
 }
 func (UnimplementedFileVaultServer) Register(context.Context, *RegisterRequest) (*RegisterResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Register not implemented")
+}
+func (UnimplementedFileVaultServer) Healthy(context.Context, *HealthyRequest) (*HealthyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Healthy not implemented")
+}
+func (UnimplementedFileVaultServer) LogWithToken(context.Context, *LogWithTokenRequest) (*LoginResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method LogWithToken not implemented")
 }
 func (UnimplementedFileVaultServer) mustEmbedUnimplementedFileVaultServer() {}
 func (UnimplementedFileVaultServer) testEmbeddedByValue()                   {}
@@ -230,11 +262,11 @@ func _FileVault_Download_Handler(srv interface{}, stream grpc.ServerStream) erro
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(FileVaultServer).Download(m, &grpc.GenericServerStream[DownloadRequest, DataChunk]{ServerStream: stream})
+	return srv.(FileVaultServer).Download(m, &grpc.GenericServerStream[DownloadRequest, DownloadReply]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type FileVault_DownloadServer = grpc.ServerStreamingServer[DataChunk]
+type FileVault_DownloadServer = grpc.ServerStreamingServer[DownloadReply]
 
 func _FileVault_Login_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(LoginRequest)
@@ -272,6 +304,42 @@ func _FileVault_Register_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FileVault_Healthy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HealthyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FileVaultServer).Healthy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FileVault_Healthy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FileVaultServer).Healthy(ctx, req.(*HealthyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FileVault_LogWithToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LogWithTokenRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FileVaultServer).LogWithToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FileVault_LogWithToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FileVaultServer).LogWithToken(ctx, req.(*LogWithTokenRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // FileVault_ServiceDesc is the grpc.ServiceDesc for FileVault service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -294,6 +362,14 @@ var FileVault_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Register",
 			Handler:    _FileVault_Register_Handler,
+		},
+		{
+			MethodName: "Healthy",
+			Handler:    _FileVault_Healthy_Handler,
+		},
+		{
+			MethodName: "LogWithToken",
+			Handler:    _FileVault_LogWithToken_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -36,3 +36,17 @@ Selector labels
 app.kubernetes.io/name: {{ .Chart.Name }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{/*
+Server mode (tcp | grpc | axum) and the container port that goes with it.
+*/}}
+{{- define "filevault.mode" -}}
+{{- if not (has .Values.mode (list "tcp" "grpc" "axum")) -}}
+{{- fail (printf "mode must be one of tcp, grpc, axum (got %q)" (toString .Values.mode)) -}}
+{{- end -}}
+{{- .Values.mode -}}
+{{- end }}
+
+{{- define "filevault.port" -}}
+{{- index .Values.ports (include "filevault.mode" .) -}}
+{{- end }}

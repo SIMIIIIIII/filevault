@@ -11,8 +11,8 @@ spec:
   ports:
     - name: https
       protocol: TCP
-      port: 8443
-      targetPort: 8081
+      port: 8082
+      targetPort: https
     - name: metrics
       protocol: TCP
       port: 9090

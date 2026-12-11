@@ -36,15 +36,18 @@ spec:
         - name: filevault
           image: filevault-server:0.1
           imagePullPolicy: IfNotPresent
+          args: ["--axum", "--host", "0.0.0.0", "--port", "8082"]
           ports:
             - name: https
-              containerPort: 8081
+              containerPort: 8082
           env:
+            - name: BCRYPT_COST
+              value: "12"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: filevault-secrets
-                  key: database-url
+                  name: db-url
+                  key: DATABASE_URL
             - name: RUST_LOG
               valueFrom:
                 configMapKeyRef:
@@ -53,8 +56,14 @@ spec:
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: filevault-secrets
-                  key: jwt-secret
+                  name: jwt-secret
+                  key: JWT_SECRET
+          volumeMounts:
+            - name: pki
+              mountPath: /app/pki
+              readOnly: true
+            - name: files
+              mountPath: /app/server_files
           resources:
             requests:
               memory: 128Mi
@@ -64,19 +73,33 @@ spec:
               cpu: 1000m
           livenessProbe:
             tcpSocket:
-              port: 8081
+              port: https
             initialDelaySeconds: 15
             periodSeconds: 10
             failureThreshold: 3
           readinessProbe:
             tcpSocket:
-              port: 8081
+              port: https
             initialDelaySeconds: 5
             periodSeconds: 5
             failureThreshold: 3
           startupProbe:
             tcpSocket:
-              port: 8081
+              port: https
             failureThreshold: 30
             periodSeconds: 2
+      volumes:
+        - name: pki
+          secret:
+            secretName: filevault-pki
+            items:
+              - key: ca.crt
+                path: ca/ca.crt
+              - key: server.crt
+                path: server/server.crt
+              - key: server.key
+                path: server/server.key
+        - name: files
+          persistentVolumeClaim:
+            claimName: filevault-uploads
       restartPolicy: Always

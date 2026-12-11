@@ -8,6 +8,6 @@ spec:
     app: filevault
     component: api
   ports:
-    - port: 8443
-      targetPort: 8443
+    - port: 8082
+      targetPort: 8082
       nodePort: 30443

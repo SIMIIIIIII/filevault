@@ -10,11 +10,8 @@ resource "helm_release" "filevault" {
   cleanup_on_fail  = true
 
   values = [
-    fileexists("${path.module}/charts/filevault/values-base.yaml")
-    ? file("${path.module}/charts/filevault/values-base.yaml")
-    : yamlencode({}),
-    fileexists("${path.module}/charts/filevault/values-${var.environment}.yaml")
-    ? file("${path.module}/charts/filevault/values-${var.environment}.yaml")
+    fileexists("${path.module}/../charts/filevault/values-${var.environment}.yaml")
+    ? file("${path.module}/../charts/filevault/values-${var.environment}.yaml")
     : yamlencode({}),
     yamlencode({
       image = {
@@ -22,17 +19,22 @@ resource "helm_release" "filevault" {
         tag        = var.image_tag
       }
       replicaCount = local.replicas
-      postgresql = {
-        auth = {
-          password = try(random_password.db[0].result, "")
-        }
+      mode         = "axum"
+      secrets = {
+        database = "db-url"
+        jwt      = "jwt-secret"
+        pki      = "filevault-pki"
+      }
+      persistence = {
+        existingClaim = "filevault-files"
       }
     })
   ]
 
   depends_on = [
-    kubernetes_secret_v1.app[0],
-    kubernetes_secret_v1.tls[0],
+    kubernetes_secret_v1.database[0],
+    kubernetes_secret_v1.jwt[0],
+    kubernetes_secret_v1.pki[0],
     kubernetes_persistent_volume_claim_v1.uploads[0],
     helm_release.cert_manager[0]
   ]

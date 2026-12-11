@@ -11,7 +11,7 @@ resource "kubernetes_namespace_v1" "filevault" {
 resource "kubernetes_persistent_volume_claim_v1" "uploads" {
   count = var.environment != "dev" ? 1 : 0
   metadata {
-    name      = "filevault-uploads"
+    name      = "filevault-files"
     namespace = kubernetes_namespace_v1.filevault[0].metadata[0].name
   }
   spec {
@@ -22,20 +22,6 @@ resource "kubernetes_persistent_volume_claim_v1" "uploads" {
         storage = "10Gi"
       }
     }
-  }
-}
-
-# Secret TLS
-resource "kubernetes_secret_v1" "tls" {
-  count = var.environment != "dev" ? 1 : 0
-  metadata {
-    name      = "filevault-tls"
-    namespace = kubernetes_namespace_v1.filevault[0].metadata[0].name
-  }
-  type = "kubernetes.io/tls"
-  data = {
-    "tls.crt" = fileexists("${path.module}/../pki/server/server.crt") ? file("${path.module}/../pki/server/server.crt") : ""
-    "tls.key" = fileexists("${path.module}/../pki/server/server.key") ? file("${path.module}/../pki/server/server.key") : ""
   }
 }
 
@@ -52,15 +38,40 @@ resource "random_password" "jwt" {
   special = true
 }
 
-resource "kubernetes_secret_v1" "app" {
+# Secrets consumed by the Helm chart (names and keys match charts/filevault/values.yaml)
+resource "kubernetes_secret_v1" "database" {
   count = var.environment != "dev" ? 1 : 0
   metadata {
-    name      = "filevault-secrets"
+    name      = "db-url"
     namespace = kubernetes_namespace_v1.filevault[0].metadata[0].name
   }
   data = {
-    "database-url" = "postgresql://filevault:${random_password.db[0].result}@postgres/filevault"
-    "jwt-secret"   = random_password.jwt[0].result
+    "DATABASE_URL" = "postgresql://filevault:${random_password.db[0].result}@postgres/filevault"
+  }
+}
+
+resource "kubernetes_secret_v1" "jwt" {
+  count = var.environment != "dev" ? 1 : 0
+  metadata {
+    name      = "jwt-secret"
+    namespace = kubernetes_namespace_v1.filevault[0].metadata[0].name
+  }
+  data = {
+    "JWT_SECRET" = random_password.jwt[0].result
+  }
+}
+
+# Only ca.crt, server.crt and server.key: never the CA or client private keys.
+resource "kubernetes_secret_v1" "pki" {
+  count = var.environment != "dev" ? 1 : 0
+  metadata {
+    name      = "filevault-pki"
+    namespace = kubernetes_namespace_v1.filevault[0].metadata[0].name
+  }
+  data = {
+    "ca.crt"     = file("${path.module}/../pki/ca/ca.crt")
+    "server.crt" = file("${path.module}/../pki/server/server.crt")
+    "server.key" = file("${path.module}/../pki/server/server.key")
   }
 }
 
@@ -77,72 +88,6 @@ resource "kubernetes_config_map_v1" "config" {
   }
 }
 
-# Deployment
-resource "kubernetes_deployment_v1" "filevault" {
-  count = var.environment != "dev" ? 1 : 0
-  metadata {
-    name      = "filevault-api"
-    namespace = kubernetes_namespace_v1.filevault[0].metadata[0].name
-    labels    = local.common_labels
-  }
-  spec {
-    replicas = local.replicas
-    selector {
-      match_labels = { "app" = "filevault" }
-    }
-    template {
-      metadata {
-        labels = merge(local.common_labels, { "app" = "filevault" })
-      }
-      spec {
-        container {
-          name  = "filevault"
-          image = "${var.image_repo}:${var.image_tag}"
-          port { container_port = 8443 }
-          env {
-            name = "DATABASE_URL"
-            value_from {
-              secret_key_ref {
-                name = kubernetes_secret_v1.app[0].metadata[0].name
-                key  = "database-url"
-              }
-            }
-          }
-          resources {
-            requests = { memory = "128Mi", cpu = "100m" }
-            limits   = { memory = "512Mi", cpu = "1000m" }
-          }
-          liveness_probe {
-            http_get {
-              path = "/health"
-              port = 8080
-            }
-            initial_delay_seconds = 15
-            period_seconds        = 10
-          }
-        }
-      }
-    }
-  }
-}
-
-# Service
-resource "kubernetes_service_v1" "filevault" {
-  count = var.environment != "dev" ? 1 : 0
-  metadata {
-    name      = "filevault-api"
-    namespace = kubernetes_namespace_v1.filevault[0].metadata[0].name
-  }
-  spec {
-    selector = { "app" = "filevault" }
-    type     = "ClusterIP"
-    port {
-      port        = 8443
-      target_port = 8443
-    }
-  }
-}
-
 # Ingress
 resource "kubernetes_ingress_v1" "filevault" {
   count = var.environment != "dev" ? 1 : 0
@@ -150,15 +95,12 @@ resource "kubernetes_ingress_v1" "filevault" {
     name      = "filevault-ingress"
     namespace = kubernetes_namespace_v1.filevault[0].metadata[0].name
     annotations = {
-      "nginx.ingress.kubernetes.io/proxy-body-size" = "5g"
+      # Passthrough: the server does the mTLS handshake (controller needs --enable-ssl-passthrough)
+      "nginx.ingress.kubernetes.io/ssl-passthrough" = "true"
     }
   }
   spec {
     ingress_class_name = "nginx"
-    tls {
-      hosts       = [var.domain]
-      secret_name = kubernetes_secret_v1.tls[0].metadata[0].name
-    }
     rule {
       host = var.domain
       http {
@@ -167,12 +109,13 @@ resource "kubernetes_ingress_v1" "filevault" {
           path_type = "Prefix"
           backend {
             service {
-              name = kubernetes_service_v1.filevault[0].metadata[0].name
-              port { number = 8443 }
+              name = "filevault-filevault" # Service created by the Helm release
+              port { number = 8082 }
             }
           }
         }
       }
     }
   }
+  depends_on = [helm_release.filevault]
 }
