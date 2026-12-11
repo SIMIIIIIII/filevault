@@ -5,77 +5,97 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
-	filevault "github.com/SIMIIIII/api-gateway/internal/grpc"
+	"golang.org/x/term"
 )
 
-func Login(reader *bufio.Reader, client *filevault.ClientFileVault) error {
-	fmt.Print("email> ")
-	email, _ := reader.ReadString('\n')
-	email = strings.TrimSpace(email)
+func prompt(reader *bufio.Reader, label string) string {
+	fmt.Print(label)
+	line, _ := reader.ReadString('\n')
+	return strings.TrimSpace(line)
+}
 
-	fmt.Print("Password> ")
-	password, _ := reader.ReadString('\n')
-	password = strings.TrimSpace(password)
+// promptPassword reads a password without echoing it when stdin is a terminal.
+func promptPassword(reader *bufio.Reader, label string) (string, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return prompt(reader, label), nil
+	}
 
-	err := client.Login(context.Background(), email, password)
+	fmt.Print(label)
+	password, err := term.ReadPassword(fd)
+	fmt.Println()
+	if err != nil {
+		return "", fmt.Errorf("read password: %w", err)
+	}
+	return string(password), nil
+}
+
+// ShortHash truncates a hash for display without panicking on short or empty values.
+func ShortHash(hash string) string {
+	if len(hash) <= 16 {
+		return hash
+	}
+	return hash[:16] + "..."
+}
+
+func Login(ctx context.Context, reader *bufio.Reader, client *Client) error {
+	email := prompt(reader, "email> ")
+	password, err := promptPassword(reader, "Password> ")
 	if err != nil {
 		return err
 	}
 
-	token, _ := client.GetToken()
-	fmt.Println("TOKEN = ", token)
+	token, err := client.Login(ctx, email, password)
+	if err != nil {
+		return err
+	}
+
+	client.token = token
+	fmt.Println("You're connected to FileDrop!!!")
+
 	return nil
 }
 
-func Logout(reader *bufio.Reader, client *filevault.ClientFileVault) {
-	client.InvalidateToken()
+func Register(ctx context.Context, reader *bufio.Reader, client *Client) error {
+	username := prompt(reader, "username> ")
+	fullname := prompt(reader, "fullname> ")
+	email := prompt(reader, "email> ")
+	password, err := promptPassword(reader, "password> ")
+	if err != nil {
+		return err
+	}
+
+	token, err := client.Register(ctx, username, fullname, email, password)
+	if err != nil {
+		return err
+	}
+
+	client.token = token
+	fmt.Println("You're connected to FileDrop!!!")
+
+	return nil
 }
 
-func Register(reader *bufio.Reader, client *filevault.ClientFileVault) error {
-	fmt.Print("username> ")
-	username, _ := reader.ReadString('\n')
-	username = strings.TrimSpace(username)
-
-	fmt.Print("fullname> ")
-	fullname, _ := reader.ReadString('\n')
-	fullname = strings.TrimSpace(fullname)
-
-	fmt.Print("email> ")
-	email, _ := reader.ReadString('\n')
-	email = strings.TrimSpace(email)
-
-	fmt.Print("password> ")
-	password, _ := reader.ReadString('\n')
-	password = strings.TrimSpace(password)
-
-	return client.Register(context.Background(), username, fullname, email, password)
-}
-
-func List(reader *bufio.Reader, client *filevault.ClientFileVault) error {
-	fmt.Print("page (default 1)> ")
-	pageStr, _ := reader.ReadString('\n')
-	pageStr = strings.TrimSpace(pageStr)
+func List(ctx context.Context, reader *bufio.Reader, client *Client) error {
 	page := int32(1)
-	if pageStr != "" {
+	if pageStr := prompt(reader, "page (default 1)> "); pageStr != "" {
 		if p, err := strconv.ParseInt(pageStr, 10, 32); err == nil {
 			page = int32(p)
 		}
 	}
 
-	fmt.Print("limit (default 20)> ")
-	limitStr, _ := reader.ReadString('\n')
-	limitStr = strings.TrimSpace(limitStr)
 	limit := int32(20)
-	if limitStr != "" {
+	if limitStr := prompt(reader, "limit (default 20)> "); limitStr != "" {
 		if l, err := strconv.ParseInt(limitStr, 10, 32); err == nil {
 			limit = int32(l)
 		}
 	}
 
-	listFiles, err := client.List(context.Background(), page, limit)
+	listFiles, err := client.List(ctx, page, limit)
 	if err != nil {
 		return err
 	}
@@ -83,24 +103,31 @@ func List(reader *bufio.Reader, client *filevault.ClientFileVault) error {
 	fmt.Printf("\nTotal files: %d\n", listFiles.Total)
 	fmt.Println("\n--- Files ---")
 	for _, file := range listFiles.Files {
-		fmt.Printf("ID: %d | Name: %s | Size: %d bytes | Downloads: %d | SHA256: %s\n",
-			file.Id, file.Name, file.Size, file.NbDownloads, file.Sha256[:16]+"...")
+		fmt.Printf("ID: %d | Name: %s | Size: %d bytes | SHA256: %s\n",
+			file.Id, file.Name, file.Size, ShortHash(file.Sha256))
 	}
 
 	return nil
 }
 
-func Upload(reader *bufio.Reader, client *filevault.ClientFileVault) error {
-	fmt.Print("file path> ")
-	filePath, _ := reader.ReadString('\n')
-	filePath = strings.TrimSpace(filePath)
+func Upload(ctx context.Context, reader *bufio.Reader, client *Client) error {
+	filePath := prompt(reader, "file path> ")
 
-	data, err := os.ReadFile(filePath)
+	file, err := os.Open(filePath)
 	if err != nil {
-		return fmt.Errorf("failed to read file: %w", err)
+		return fmt.Errorf("failed to open file: %w", err)
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", filePath)
 	}
 
-	resp, err := client.Upload(context.Background(), filePath, data)
+	resp, err := client.Upload(ctx, filePath, file, info.Size())
 	if err != nil {
 		return err
 	}
@@ -109,18 +136,13 @@ func Upload(reader *bufio.Reader, client *filevault.ClientFileVault) error {
 	return nil
 }
 
-func Delete(reader *bufio.Reader, client *filevault.ClientFileVault) error {
-	fmt.Print("file id> ")
-	fileIDStr, _ := reader.ReadString('\n')
-	fileIDStr = strings.TrimSpace(fileIDStr)
-
-	fileID, err := strconv.ParseInt(fileIDStr, 10, 64)
+func Delete(ctx context.Context, reader *bufio.Reader, client *Client) error {
+	fileID, err := strconv.ParseInt(prompt(reader, "file id> "), 10, 64)
 	if err != nil {
 		return fmt.Errorf("invalid file id: %w", err)
 	}
 
-	err = client.Delete(context.Background(), fileID)
-	if err != nil {
+	if err := client.Delete(ctx, fileID); err != nil {
 		return err
 	}
 
@@ -128,30 +150,39 @@ func Delete(reader *bufio.Reader, client *filevault.ClientFileVault) error {
 	return nil
 }
 
-func Download(reader *bufio.Reader, client *filevault.ClientFileVault) error {
-	fmt.Print("file id> ")
-	fileIDStr, _ := reader.ReadString('\n')
-	fileIDStr = strings.TrimSpace(fileIDStr)
-
-	fileID, err := strconv.ParseInt(fileIDStr, 10, 64)
+func Download(ctx context.Context, reader *bufio.Reader, client *Client) error {
+	fileID, err := strconv.ParseInt(prompt(reader, "file id> "), 10, 64)
 	if err != nil {
 		return fmt.Errorf("invalid file id: %w", err)
 	}
+	outputPath := prompt(reader, "output file path> ")
 
-	fmt.Print("output file path> ")
-	outputPath, _ := reader.ReadString('\n')
-	outputPath = strings.TrimSpace(outputPath)
-
-	data, err := client.Download(context.Background(), fileID)
+	// Write to a temporary file so a failed or corrupted download never replaces the target.
+	tmp, err := os.CreateTemp(filepath.Dir(outputPath), ".filedrop-*")
 	if err != nil {
+		return fmt.Errorf("failed to create output file: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+
+	if err := client.Download(ctx, fileID, tmp); err != nil {
+		tmp.Close()
 		return err
 	}
-
-	err = os.WriteFile(outputPath, data, 0644)
+	size, err := tmp.Seek(0, 1)
 	if err != nil {
+		tmp.Close()
+		return fmt.Errorf("failed to write file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("failed to write file: %w", err)
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return fmt.Errorf("failed to write file: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), outputPath); err != nil {
 		return fmt.Errorf("failed to write file: %w", err)
 	}
 
-	fmt.Printf("File downloaded successfully! (%d bytes)\n", len(data))
+	fmt.Printf("File downloaded successfully and SHA-256 verified! (%d bytes)\n", size)
 	return nil
 }

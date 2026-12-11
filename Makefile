@@ -1,4 +1,4 @@
-.PHONY: help build build-release run-server run-api test test-api test-server coverage bench \
+.PHONY: help build build-release run-tcp run-grpc run-axum test test-axum test-grpc test-tcp coverage \
 	db-up db-down db-wait migrate sqlx-prepare docker-up docker-down docker-build docker-logs clean fmt lint \
 	gateway-build gateway-run gateway-fmt gateway-lint gateway-test gateway-mod-tidy
 
@@ -6,13 +6,14 @@ help:
 	@echo "Available targets:"
 	@echo "  build           - cargo build (debug)"
 	@echo "  build-release   - cargo build --release"
-	@echo "  run-server      - run TCP server (HOST=:: PORT=8080)"
-	@echo "  run-api         - run REST API (HOST=:: PORT=8081)"
+	@echo "  run-tcp         - run TCP server (HOST=:: TCP_PORT=8080)"
+	@echo "  run-grpc        - run gRPC server (HOST=:: GRPC_PORT=8081)"
+	@echo "  run-axum        - run REST server (HOST=:: AXUM_PORT=8082)"
 	@echo "  test            - run full test suite"
-	@echo "  test-api        - run tests/api_test.rs only"
-	@echo "  test-server     - run tests/server_test.rs only"
+	@echo "  test-axum       - run tests/server_axum_test.rs only"
+	@echo "  test-grpc       - run tests/server_grpc_test.rs only"
+	@echo "  test-tcp        - run tests/server_tcp_test.rs only"
 	@echo "  coverage        - generate HTML coverage report (docs/coverage)"
-	@echo "  bench           - run throughput benchmark"
 	@echo "  db-up           - start db container and wait until healthy"
 	@echo "  db-down         - stop db container"
 	@echo "  migrate         - run sqlx migrations"
@@ -34,8 +35,10 @@ help:
 	@echo "  gateway-mod-tidy - tidy api-gateway go.mod (cd api-gateway && go mod tidy)"
 
 HOST ?= ::
-PORT ?= 8080
-API_PORT ?= 8081
+TCP_PORT ?= 8080
+GRPC_PORT ?= 8081
+AXUM_PORT ?= 8082
+COMPOSE = docker compose --env-file .env -f docker/docker-compose.yml
 
 build:
 	cargo build
@@ -43,38 +46,41 @@ build:
 build-release:
 	cargo build --release
 
-run-server: db-wait
-	set -a; . ./.env; set +a; cargo run -- server $(HOST) $(PORT)
+run-tcp: db-wait
+	set -a; . ./.env; set +a; cargo run -- --tcp --host $(HOST) --port $(TCP_PORT)
 
-run-api: db-wait
-	set -a; . ./.env; set +a; cargo run -- api $(HOST) $(API_PORT)
+run-grpc: db-wait
+	set -a; . ./.env; set +a; cargo run -- --grpc --host $(HOST) --port $(GRPC_PORT)
+
+run-axum: db-wait
+	set -a; . ./.env; set +a; cargo run -- --axum --host $(HOST) --port $(AXUM_PORT)
 
 test: db-wait
 	set -a; . ./.env; set +a; cargo test
 
-test-api: db-wait
-	set -a; . ./.env; set +a; cargo test --test api_test
+test-axum: db-wait
+	set -a; . ./.env; set +a; cargo test --test server_axum_test
 
-test-server: db-wait
-	set -a; . ./.env; set +a; cargo test --test server_test
+test-grpc: db-wait
+	set -a; . ./.env; set +a; cargo test --test server_grpc_test
+
+test-tcp: db-wait
+	set -a; . ./.env; set +a; cargo test --test server_tcp_test
 
 coverage: db-wait
 	set -a; . ./.env; set +a; \
 	cargo llvm-cov clean --workspace && \
 	cargo llvm-cov --html --output-dir docs/coverage
 
-bench:
-	cargo bench --bench project_wothout_tokio
-
 db-up:
-	docker compose -f docker/docker-compose.yml up -d --wait db
+	$(COMPOSE) up -d --wait db
 
 # waits for postgres to accept connections before running commands that need it
 db-wait: db-up
 	until docker exec filevault-db pg_isready -U filevault -d filevault >/dev/null 2>&1; do sleep 1; done
 
 db-down:
-	docker compose -f docker/docker-compose.yml stop db
+	$(COMPOSE) stop db
 
 migrate: db-wait
 	set -a; . ./.env; set +a; sqlx migrate run
@@ -83,16 +89,16 @@ sqlx-prepare: db-wait
 	set -a; . ./.env; set +a; cargo sqlx prepare -- --all-targets
 
 docker-build:
-	docker compose -f docker/docker-compose.yml build
+	$(COMPOSE) build
 
 docker-up:
-	docker compose -f docker/docker-compose.yml up -d --build
+	$(COMPOSE) up -d --build
 
 docker-down:
-	docker compose -f docker/docker-compose.yml down
+	$(COMPOSE) down
 
 docker-logs:
-	docker compose -f docker/docker-compose.yml logs -f
+	$(COMPOSE) logs -f
 
 fmt:
 	cargo fmt

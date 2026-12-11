@@ -8,7 +8,7 @@ spec:
   type: {{ .Values.service.type }}
   ports:
     - name: https
-      port: {{ .Values.service.port }}
+      port: {{ default (include "filevault.port" .) .Values.service.port }}
       targetPort: https
   selector:
     {{- include "filevault.selectorLabels" . | nindent 4 }}

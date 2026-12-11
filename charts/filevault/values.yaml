@@ -5,9 +5,23 @@ image:
   tag: "0.1"
   pullPolicy: IfNotPresent
 
+# Server transport run by the single image: tcp | grpc | axum
+mode: axum
+
+# Container port per mode (the command is --<mode> --host 0.0.0.0 --port <port>)
+ports:
+  tcp: 8080
+  grpc: 8081
+  axum: 8082
+
+config:
+  bcryptCost: 12 # must be between 4 and 31
+  kafkaBrokers: ""
+  redisUrl: ""
+
 service:
   type: ClusterIP
-  port: 8443
+  port: "" # defaults to the port of the selected mode
 
 secrets:
   database: db-url

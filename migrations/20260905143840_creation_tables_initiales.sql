@@ -16,9 +16,17 @@ CREATE TABLE files (
     size BIGINT NOT NULL,
     file_path TEXT NOT NULL,
     sha256 TEXT NOT NULL,
-    nb_downloads BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-
 CREATE INDEX idx_files_user_id ON files(user_id);
+
+CREATE TABLE outbox_events (
+    id BIGSERIAL PRIMARY KEY,
+    key TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    published_at TIMESTAMPTZ
+);
+
+CREATE INDEX idx_outbox_pending ON outbox_events (id) WHERE published_at IS NULL;

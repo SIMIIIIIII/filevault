@@ -1,20 +1,15 @@
+# TLS passthrough: nginx relays the encrypted stream untouched, so the server
+# performs the mTLS handshake itself and sees the client certificate.
+# Requires the ingress-nginx controller to run with --enable-ssl-passthrough.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: filevault-ingress
   namespace: filevault
   annotations:
-    nginx.ingress.kubernetes.io/proxy-body-size: '5g'
-    nginx.ingress.kubernetes.io/proxy-read-timeout: '600'
-    nginx.ingress.kubernetes.io/proxy-send-timeout: '600'
-    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
-    nginx.ingress.kubernetes.io/limit-rps: '100'
+    nginx.ingress.kubernetes.io/ssl-passthrough: 'true'
 spec:
   ingressClassName: nginx
-  tls:
-    - hosts:
-        - filevault.local
-      secretName: filevault-tls
   rules:
     - host: filevault.local
       http:
@@ -25,4 +20,4 @@ spec:
               service:
                 name: filevault-api
                 port:
-                  number: 8443
+                  number: 8082

@@ -1,0 +1,16 @@
+pki/
+**/pki/
+**/*.key
+**/*.pem
+.env
+.env.*
+!.env.example
+.git
+.github
+target/
+terraform/
+charts/
+k8s/
+benches/
+tests/
+api-gateway/

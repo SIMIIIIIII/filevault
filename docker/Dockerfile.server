@@ -1,30 +1,31 @@
-FROM rust:1.88-slim AS builder
+FROM rust:1.89-slim AS builder
 WORKDIR /app
-ENV SQLX_OFFLINE=true
 ENV PROTOC=/usr/bin/protoc
+ENV SQLX_OFFLINE=true
 RUN apt-get update && apt-get install -y --no-install-recommends \
 	protobuf-compiler \
 	cmake \
 	libcurl4-openssl-dev \
 	libsasl2-dev \
+	build-essential \
+	pkg-config \
 	&& rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
 COPY build.rs ./build.rs
 COPY proto ./proto
 COPY .sqlx ./.sqlx
-RUN mkdir src && echo "fn main() {}" > src/main.rs
-RUN cargo build --release || true
 COPY src ./src
-COPY benches ./benches
-COPY filevault-cli ./filevault-cli
-RUN cargo build --release --bin server
-FROM debian:bookworm-slim
+RUN cargo build --release
+
+FROM debian:trixie-slim
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
 	apt-get install -y --no-install-recommends netcat-openbsd ca-certificates && \
 	rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=builder /app/target/release/server ./server
-RUN mkdir -p /app/server_files
-RUN mkdir -p /app/log_files
-EXPOSE 8080
-ENTRYPOINT ["./server"]
+COPY --chown=root:root --from=builder /app/target/release/file_vault ./file_vault
+# pki/ is never copied into the image: ca.crt, server.crt and server.key
+# are mounted at runtime under /app/pki (read-only volume or Kubernetes Secret).
+RUN mkdir -p /app/server_files /app/log_files /app/pki/ca /app/pki/server
+EXPOSE 8080 8081 8082
+# The mode is chosen by the command: --tcp | --grpc | --axum --host H --port P
+ENTRYPOINT ["./file_vault"]

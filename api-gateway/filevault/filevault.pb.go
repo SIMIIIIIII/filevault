@@ -74,6 +74,70 @@ func (Status) EnumDescriptor() ([]byte, []int) {
 	return file_filevault_proto_rawDescGZIP(), []int{0}
 }
 
+type RequestListTcp int32
+
+const (
+	RequestListTcp_HEALTHY          RequestListTcp = 0
+	RequestListTcp_LIST             RequestListTcp = 1
+	RequestListTcp_DELETE           RequestListTcp = 2
+	RequestListTcp_UPLOAD           RequestListTcp = 3
+	RequestListTcp_DOWNLOAD         RequestListTcp = 4
+	RequestListTcp_LOGIN            RequestListTcp = 5
+	RequestListTcp_REGISTER         RequestListTcp = 6
+	RequestListTcp_LOGIN_WITH_TOKEN RequestListTcp = 7
+)
+
+// Enum value maps for RequestListTcp.
+var (
+	RequestListTcp_name = map[int32]string{
+		0: "HEALTHY",
+		1: "LIST",
+		2: "DELETE",
+		3: "UPLOAD",
+		4: "DOWNLOAD",
+		5: "LOGIN",
+		6: "REGISTER",
+		7: "LOGIN_WITH_TOKEN",
+	}
+	RequestListTcp_value = map[string]int32{
+		"HEALTHY":          0,
+		"LIST":             1,
+		"DELETE":           2,
+		"UPLOAD":           3,
+		"DOWNLOAD":         4,
+		"LOGIN":            5,
+		"REGISTER":         6,
+		"LOGIN_WITH_TOKEN": 7,
+	}
+)
+
+func (x RequestListTcp) Enum() *RequestListTcp {
+	p := new(RequestListTcp)
+	*p = x
+	return p
+}
+
+func (x RequestListTcp) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RequestListTcp) Descriptor() protoreflect.EnumDescriptor {
+	return file_filevault_proto_enumTypes[1].Descriptor()
+}
+
+func (RequestListTcp) Type() protoreflect.EnumType {
+	return &file_filevault_proto_enumTypes[1]
+}
+
+func (x RequestListTcp) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RequestListTcp.Descriptor instead.
+func (RequestListTcp) EnumDescriptor() ([]byte, []int) {
+	return file_filevault_proto_rawDescGZIP(), []int{1}
+}
+
 // Messages File
 type File struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -82,9 +146,7 @@ type File struct {
 	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Size          int64                  `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
 	Sha256        string                 `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
-	FilePath      string                 `protobuf:"bytes,6,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
 	CreatedAt     int64                  `protobuf:"varint,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"` // Unix timestamp
-	NbDownloads   int64                  `protobuf:"varint,8,opt,name=nb_downloads,json=nbDownloads,proto3" json:"nb_downloads,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -154,23 +216,9 @@ func (x *File) GetSha256() string {
 	return ""
 }
 
-func (x *File) GetFilePath() string {
-	if x != nil {
-		return x.FilePath
-	}
-	return ""
-}
-
 func (x *File) GetCreatedAt() int64 {
 	if x != nil {
 		return x.CreatedAt
-	}
-	return 0
-}
-
-func (x *File) GetNbDownloads() int64 {
-	if x != nil {
-		return x.NbDownloads
 	}
 	return 0
 }
@@ -409,6 +457,7 @@ type UploadResponse struct {
 	Sha256        string                 `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
 	Status        Status                 `protobuf:"varint,3,opt,name=status,proto3,enum=filevault.Status" json:"status,omitempty"`
 	Message       string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	Name          string                 `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -467,6 +516,13 @@ func (x *UploadResponse) GetStatus() Status {
 func (x *UploadResponse) GetMessage() string {
 	if x != nil {
 		return x.Message
+	}
+	return ""
+}
+
+func (x *UploadResponse) GetName() string {
+	if x != nil {
+		return x.Name
 	}
 	return ""
 }
@@ -531,6 +587,149 @@ func (x *DownloadRequest) GetLength() int64 {
 	return 0
 }
 
+type DownloadResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=filevault.Status" json:"status,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Metadata      *UploadMetadata        `protobuf:"bytes,3,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DownloadResponse) Reset() {
+	*x = DownloadResponse{}
+	mi := &file_filevault_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DownloadResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DownloadResponse) ProtoMessage() {}
+
+func (x *DownloadResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_filevault_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DownloadResponse.ProtoReflect.Descriptor instead.
+func (*DownloadResponse) Descriptor() ([]byte, []int) {
+	return file_filevault_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *DownloadResponse) GetStatus() Status {
+	if x != nil {
+		return x.Status
+	}
+	return Status_UNKOWN_STATUS
+}
+
+func (x *DownloadResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *DownloadResponse) GetMetadata() *UploadMetadata {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+// First message of a gRPC download carries the metadata (name, size, sha256), then data chunks follow
+type DownloadReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Payload:
+	//
+	//	*DownloadReply_Header
+	//	*DownloadReply_Chunk
+	Payload       isDownloadReply_Payload `protobuf_oneof:"payload"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DownloadReply) Reset() {
+	*x = DownloadReply{}
+	mi := &file_filevault_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DownloadReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DownloadReply) ProtoMessage() {}
+
+func (x *DownloadReply) ProtoReflect() protoreflect.Message {
+	mi := &file_filevault_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DownloadReply.ProtoReflect.Descriptor instead.
+func (*DownloadReply) Descriptor() ([]byte, []int) {
+	return file_filevault_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *DownloadReply) GetPayload() isDownloadReply_Payload {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+func (x *DownloadReply) GetHeader() *DownloadResponse {
+	if x != nil {
+		if x, ok := x.Payload.(*DownloadReply_Header); ok {
+			return x.Header
+		}
+	}
+	return nil
+}
+
+func (x *DownloadReply) GetChunk() *DataChunk {
+	if x != nil {
+		if x, ok := x.Payload.(*DownloadReply_Chunk); ok {
+			return x.Chunk
+		}
+	}
+	return nil
+}
+
+type isDownloadReply_Payload interface {
+	isDownloadReply_Payload()
+}
+
+type DownloadReply_Header struct {
+	Header *DownloadResponse `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
+}
+
+type DownloadReply_Chunk struct {
+	Chunk *DataChunk `protobuf:"bytes,2,opt,name=chunk,proto3,oneof"`
+}
+
+func (*DownloadReply_Header) isDownloadReply_Payload() {}
+
+func (*DownloadReply_Chunk) isDownloadReply_Payload() {}
+
 type DataChunk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
@@ -542,7 +741,7 @@ type DataChunk struct {
 
 func (x *DataChunk) Reset() {
 	*x = DataChunk{}
-	mi := &file_filevault_proto_msgTypes[6]
+	mi := &file_filevault_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -554,7 +753,7 @@ func (x *DataChunk) String() string {
 func (*DataChunk) ProtoMessage() {}
 
 func (x *DataChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_filevault_proto_msgTypes[6]
+	mi := &file_filevault_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -567,7 +766,7 @@ func (x *DataChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataChunk.ProtoReflect.Descriptor instead.
 func (*DataChunk) Descriptor() ([]byte, []int) {
-	return file_filevault_proto_rawDescGZIP(), []int{6}
+	return file_filevault_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DataChunk) GetData() []byte {
@@ -601,7 +800,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_filevault_proto_msgTypes[7]
+	mi := &file_filevault_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -613,7 +812,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_filevault_proto_msgTypes[7]
+	mi := &file_filevault_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -626,7 +825,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_filevault_proto_rawDescGZIP(), []int{7}
+	return file_filevault_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListRequest) GetPage() int32 {
@@ -645,15 +844,17 @@ func (x *ListRequest) GetLimit() int32 {
 
 type ListResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Files         []*File                `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
-	Total         int32                  `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
+	Status        Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=filevault.Status" json:"status,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Files         []*File                `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
+	Total         int32                  `protobuf:"varint,4,opt,name=total,proto3" json:"total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_filevault_proto_msgTypes[8]
+	mi := &file_filevault_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -665,7 +866,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_filevault_proto_msgTypes[8]
+	mi := &file_filevault_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -678,7 +879,21 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_filevault_proto_rawDescGZIP(), []int{8}
+	return file_filevault_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ListResponse) GetStatus() Status {
+	if x != nil {
+		return x.Status
+	}
+	return Status_UNKOWN_STATUS
+}
+
+func (x *ListResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
 }
 
 func (x *ListResponse) GetFiles() []*File {
@@ -704,7 +919,7 @@ type DeleteRequest struct {
 
 func (x *DeleteRequest) Reset() {
 	*x = DeleteRequest{}
-	mi := &file_filevault_proto_msgTypes[9]
+	mi := &file_filevault_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -716,7 +931,7 @@ func (x *DeleteRequest) String() string {
 func (*DeleteRequest) ProtoMessage() {}
 
 func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_filevault_proto_msgTypes[9]
+	mi := &file_filevault_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -729,7 +944,7 @@ func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRequest) Descriptor() ([]byte, []int) {
-	return file_filevault_proto_rawDescGZIP(), []int{9}
+	return file_filevault_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *DeleteRequest) GetId() int64 {
@@ -741,14 +956,16 @@ func (x *DeleteRequest) GetId() int64 {
 
 type DeleteResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Succes        bool                   `protobuf:"varint,1,opt,name=succes,proto3" json:"succes,omitempty"`
+	Status        Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=filevault.Status" json:"status,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Id            int64                  `protobuf:"varint,3,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DeleteResponse) Reset() {
 	*x = DeleteResponse{}
-	mi := &file_filevault_proto_msgTypes[10]
+	mi := &file_filevault_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -760,7 +977,7 @@ func (x *DeleteResponse) String() string {
 func (*DeleteResponse) ProtoMessage() {}
 
 func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_filevault_proto_msgTypes[10]
+	mi := &file_filevault_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -773,14 +990,28 @@ func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteResponse.ProtoReflect.Descriptor instead.
 func (*DeleteResponse) Descriptor() ([]byte, []int) {
-	return file_filevault_proto_rawDescGZIP(), []int{10}
+	return file_filevault_proto_rawDescGZIP(), []int{12}
 }
 
-func (x *DeleteResponse) GetSucces() bool {
+func (x *DeleteResponse) GetStatus() Status {
 	if x != nil {
-		return x.Succes
+		return x.Status
 	}
-	return false
+	return Status_UNKOWN_STATUS
+}
+
+func (x *DeleteResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *DeleteResponse) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
 }
 
 type LoginRequest struct {
@@ -793,7 +1024,7 @@ type LoginRequest struct {
 
 func (x *LoginRequest) Reset() {
 	*x = LoginRequest{}
-	mi := &file_filevault_proto_msgTypes[11]
+	mi := &file_filevault_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -805,7 +1036,7 @@ func (x *LoginRequest) String() string {
 func (*LoginRequest) ProtoMessage() {}
 
 func (x *LoginRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_filevault_proto_msgTypes[11]
+	mi := &file_filevault_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -818,7 +1049,7 @@ func (x *LoginRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoginRequest.ProtoReflect.Descriptor instead.
 func (*LoginRequest) Descriptor() ([]byte, []int) {
-	return file_filevault_proto_rawDescGZIP(), []int{11}
+	return file_filevault_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *LoginRequest) GetEmail() string {
@@ -837,14 +1068,16 @@ func (x *LoginRequest) GetPassword() string {
 
 type LoginResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	Status        Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=filevault.Status" json:"status,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Token         string                 `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LoginResponse) Reset() {
 	*x = LoginResponse{}
-	mi := &file_filevault_proto_msgTypes[12]
+	mi := &file_filevault_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -856,7 +1089,7 @@ func (x *LoginResponse) String() string {
 func (*LoginResponse) ProtoMessage() {}
 
 func (x *LoginResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_filevault_proto_msgTypes[12]
+	mi := &file_filevault_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -869,7 +1102,21 @@ func (x *LoginResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoginResponse.ProtoReflect.Descriptor instead.
 func (*LoginResponse) Descriptor() ([]byte, []int) {
-	return file_filevault_proto_rawDescGZIP(), []int{12}
+	return file_filevault_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *LoginResponse) GetStatus() Status {
+	if x != nil {
+		return x.Status
+	}
+	return Status_UNKOWN_STATUS
+}
+
+func (x *LoginResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
 }
 
 func (x *LoginResponse) GetToken() string {
@@ -891,7 +1138,7 @@ type RegisterRequest struct {
 
 func (x *RegisterRequest) Reset() {
 	*x = RegisterRequest{}
-	mi := &file_filevault_proto_msgTypes[13]
+	mi := &file_filevault_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -903,7 +1150,7 @@ func (x *RegisterRequest) String() string {
 func (*RegisterRequest) ProtoMessage() {}
 
 func (x *RegisterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_filevault_proto_msgTypes[13]
+	mi := &file_filevault_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -916,7 +1163,7 @@ func (x *RegisterRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterRequest.ProtoReflect.Descriptor instead.
 func (*RegisterRequest) Descriptor() ([]byte, []int) {
-	return file_filevault_proto_rawDescGZIP(), []int{13}
+	return file_filevault_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RegisterRequest) GetFullname() string {
@@ -949,14 +1196,16 @@ func (x *RegisterRequest) GetEmail() string {
 
 type RegisterResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        Status                 `protobuf:"varint,3,opt,name=status,proto3,enum=filevault.Status" json:"status,omitempty"`
+	Status        Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=filevault.Status" json:"status,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Token         string                 `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RegisterResponse) Reset() {
 	*x = RegisterResponse{}
-	mi := &file_filevault_proto_msgTypes[14]
+	mi := &file_filevault_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -968,7 +1217,7 @@ func (x *RegisterResponse) String() string {
 func (*RegisterResponse) ProtoMessage() {}
 
 func (x *RegisterResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_filevault_proto_msgTypes[14]
+	mi := &file_filevault_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -981,7 +1230,7 @@ func (x *RegisterResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterResponse.ProtoReflect.Descriptor instead.
 func (*RegisterResponse) Descriptor() ([]byte, []int) {
-	return file_filevault_proto_rawDescGZIP(), []int{14}
+	return file_filevault_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RegisterResponse) GetStatus() Status {
@@ -991,21 +1240,217 @@ func (x *RegisterResponse) GetStatus() Status {
 	return Status_UNKOWN_STATUS
 }
 
+func (x *RegisterResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *RegisterResponse) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type RequestTypeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=filevault.Status" json:"status,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RequestTypeResponse) Reset() {
+	*x = RequestTypeResponse{}
+	mi := &file_filevault_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RequestTypeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RequestTypeResponse) ProtoMessage() {}
+
+func (x *RequestTypeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_filevault_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RequestTypeResponse.ProtoReflect.Descriptor instead.
+func (*RequestTypeResponse) Descriptor() ([]byte, []int) {
+	return file_filevault_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *RequestTypeResponse) GetStatus() Status {
+	if x != nil {
+		return x.Status
+	}
+	return Status_UNKOWN_STATUS
+}
+
+func (x *RequestTypeResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+type LogWithTokenRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LogWithTokenRequest) Reset() {
+	*x = LogWithTokenRequest{}
+	mi := &file_filevault_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LogWithTokenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LogWithTokenRequest) ProtoMessage() {}
+
+func (x *LogWithTokenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_filevault_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LogWithTokenRequest.ProtoReflect.Descriptor instead.
+func (*LogWithTokenRequest) Descriptor() ([]byte, []int) {
+	return file_filevault_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *LogWithTokenRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type HealthyResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=filevault.Status" json:"status,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HealthyResponse) Reset() {
+	*x = HealthyResponse{}
+	mi := &file_filevault_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HealthyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HealthyResponse) ProtoMessage() {}
+
+func (x *HealthyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_filevault_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HealthyResponse.ProtoReflect.Descriptor instead.
+func (*HealthyResponse) Descriptor() ([]byte, []int) {
+	return file_filevault_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *HealthyResponse) GetStatus() Status {
+	if x != nil {
+		return x.Status
+	}
+	return Status_UNKOWN_STATUS
+}
+
+func (x *HealthyResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+type HealthyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HealthyRequest) Reset() {
+	*x = HealthyRequest{}
+	mi := &file_filevault_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HealthyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HealthyRequest) ProtoMessage() {}
+
+func (x *HealthyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_filevault_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HealthyRequest.ProtoReflect.Descriptor instead.
+func (*HealthyRequest) Descriptor() ([]byte, []int) {
+	return file_filevault_proto_rawDescGZIP(), []int{20}
+}
+
 var File_filevault_proto protoreflect.FileDescriptor
 
 const file_filevault_proto_rawDesc = "" +
 	"\n" +
-	"\x0ffilevault.proto\x12\tfilevault\"\xce\x01\n" +
+	"\x0ffilevault.proto\x12\tfilevault\"\xb3\x01\n" +
 	"\x04File\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\x03R\x06userId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\x03R\x04size\x12\x16\n" +
-	"\x06sha256\x18\x05 \x01(\tR\x06sha256\x12\x1b\n" +
-	"\tfile_path\x18\x06 \x01(\tR\bfilePath\x12\x1d\n" +
+	"\x06sha256\x18\x05 \x01(\tR\x06sha256\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\a \x01(\x03R\tcreatedAt\x12!\n" +
-	"\fnb_downloads\x18\b \x01(\x03R\vnbDownloads\"\x9f\x01\n" +
+	"created_at\x18\a \x01(\x03R\tcreatedAtJ\x04\b\x06\x10\aJ\x04\b\b\x10\tR\tfile_pathR\fnb_downloads\"\x9f\x01\n" +
 	"\x04User\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x1a\n" +
 	"\bfullname\x18\x02 \x01(\tR\bfullname\x12\x1a\n" +
@@ -1021,54 +1466,93 @@ const file_filevault_proto_rawDesc = "" +
 	"\vUploadChunk\x127\n" +
 	"\bmetadata\x18\x01 \x01(\v2\x19.filevault.UploadMetadataH\x00R\bmetadata\x12\x14\n" +
 	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\t\n" +
-	"\apayload\"}\n" +
+	"\apayload\"\x91\x01\n" +
 	"\x0eUploadResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x16\n" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\x12)\n" +
 	"\x06status\x18\x03 \x01(\x0e2\x11.filevault.StatusR\x06status\x12\x18\n" +
-	"\amessage\x18\x04 \x01(\tR\amessage\"Z\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\x12\x12\n" +
+	"\x04name\x18\x05 \x01(\tR\x04name\"Z\n" +
 	"\x0fDownloadRequest\x12\x17\n" +
 	"\afile_id\x18\x01 \x01(\x03R\x06fileId\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x03R\x06offset\x12\x16\n" +
-	"\x06length\x18\x03 \x01(\x03R\x06length\"K\n" +
+	"\x06length\x18\x03 \x01(\x03R\x06length\"\x8e\x01\n" +
+	"\x10DownloadResponse\x12)\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x11.filevault.StatusR\x06status\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x125\n" +
+	"\bmetadata\x18\x03 \x01(\v2\x19.filevault.UploadMetadataR\bmetadata\"\x7f\n" +
+	"\rDownloadReply\x125\n" +
+	"\x06header\x18\x01 \x01(\v2\x1b.filevault.DownloadResponseH\x00R\x06header\x12,\n" +
+	"\x05chunk\x18\x02 \x01(\v2\x14.filevault.DataChunkH\x00R\x05chunkB\t\n" +
+	"\apayload\"K\n" +
 	"\tDataChunk\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x03R\x06offset\x12\x12\n" +
 	"\x04last\x18\x03 \x01(\bR\x04last\"7\n" +
 	"\vListRequest\x12\x12\n" +
 	"\x04page\x18\x01 \x01(\x05R\x04page\x12\x14\n" +
-	"\x05limit\x18\x02 \x01(\x05R\x05limit\"K\n" +
-	"\fListResponse\x12%\n" +
-	"\x05files\x18\x01 \x03(\v2\x0f.filevault.FileR\x05files\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x05R\x05total\"\x1f\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\"\x90\x01\n" +
+	"\fListResponse\x12)\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x11.filevault.StatusR\x06status\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12%\n" +
+	"\x05files\x18\x03 \x03(\v2\x0f.filevault.FileR\x05files\x12\x14\n" +
+	"\x05total\x18\x04 \x01(\x05R\x05total\"\x1f\n" +
 	"\rDeleteRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\x03R\x02id\"(\n" +
-	"\x0eDeleteResponse\x12\x16\n" +
-	"\x06succes\x18\x01 \x01(\bR\x06succes\"@\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\"e\n" +
+	"\x0eDeleteResponse\x12)\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x11.filevault.StatusR\x06status\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\x03R\x02id\"@\n" +
 	"\fLoginRequest\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1a\n" +
-	"\bpassword\x18\x02 \x01(\tR\bpassword\"%\n" +
-	"\rLoginResponse\x12\x14\n" +
-	"\x05token\x18\x01 \x01(\tR\x05token\"{\n" +
+	"\bpassword\x18\x02 \x01(\tR\bpassword\"j\n" +
+	"\rLoginResponse\x12)\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x11.filevault.StatusR\x06status\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x14\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token\"{\n" +
 	"\x0fRegisterRequest\x12\x1a\n" +
 	"\bfullname\x18\x02 \x01(\tR\bfullname\x12\x1a\n" +
 	"\busername\x18\x03 \x01(\tR\busername\x12\x1a\n" +
 	"\bpassword\x18\x04 \x01(\tR\bpassword\x12\x14\n" +
-	"\x05email\x18\x05 \x01(\tR\x05email\"=\n" +
+	"\x05email\x18\x05 \x01(\tR\x05email\"m\n" +
 	"\x10RegisterResponse\x12)\n" +
-	"\x06status\x18\x03 \x01(\x0e2\x11.filevault.StatusR\x06status*C\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x11.filevault.StatusR\x06status\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x14\n" +
+	"\x05token\x18\x03 \x01(\tR\x05token\"Z\n" +
+	"\x13RequestTypeResponse\x12)\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x11.filevault.StatusR\x06status\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"+\n" +
+	"\x13LogWithTokenRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\"V\n" +
+	"\x0fHealthyResponse\x12)\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x11.filevault.StatusR\x06status\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x10\n" +
+	"\x0eHealthyRequest*C\n" +
 	"\x06Status\x12\x11\n" +
 	"\rUNKOWN_STATUS\x10\x00\x12\x0f\n" +
 	"\vIN_PROGRESS\x10\x01\x12\b\n" +
 	"\x04DONE\x10\x02\x12\v\n" +
-	"\aFAILURE\x10\x032\x83\x03\n" +
+	"\aFAILURE\x10\x03*|\n" +
+	"\x0eRequestListTcp\x12\v\n" +
+	"\aHEALTHY\x10\x00\x12\b\n" +
+	"\x04LIST\x10\x01\x12\n" +
+	"\n" +
+	"\x06DELETE\x10\x02\x12\n" +
+	"\n" +
+	"\x06UPLOAD\x10\x03\x12\f\n" +
+	"\bDOWNLOAD\x10\x04\x12\t\n" +
+	"\x05LOGIN\x10\x05\x12\f\n" +
+	"\bREGISTER\x10\x06\x12\x14\n" +
+	"\x10LOGIN_WITH_TOKEN\x10\a2\x93\x04\n" +
 	"\tFileVault\x127\n" +
 	"\x04List\x12\x16.filevault.ListRequest\x1a\x17.filevault.ListResponse\x12=\n" +
 	"\x06Delete\x12\x18.filevault.DeleteRequest\x1a\x19.filevault.DeleteResponse\x12=\n" +
-	"\x06Upload\x12\x16.filevault.UploadChunk\x1a\x19.filevault.UploadResponse(\x01\x12>\n" +
-	"\bDownload\x12\x1a.filevault.DownloadRequest\x1a\x14.filevault.DataChunk0\x01\x12:\n" +
+	"\x06Upload\x12\x16.filevault.UploadChunk\x1a\x19.filevault.UploadResponse(\x01\x12B\n" +
+	"\bDownload\x12\x1a.filevault.DownloadRequest\x1a\x18.filevault.DownloadReply0\x01\x12:\n" +
 	"\x05Login\x12\x17.filevault.LoginRequest\x1a\x18.filevault.LoginResponse\x12C\n" +
-	"\bRegister\x12\x1a.filevault.RegisterRequest\x1a\x1b.filevault.RegisterResponseB-Z+github.com/SIMIIIII/filevault/pkg/filevaultb\x06proto3"
+	"\bRegister\x12\x1a.filevault.RegisterRequest\x1a\x1b.filevault.RegisterResponse\x12@\n" +
+	"\aHealthy\x12\x19.filevault.HealthyRequest\x1a\x1a.filevault.HealthyResponse\x12H\n" +
+	"\fLogWithToken\x12\x1e.filevault.LogWithTokenRequest\x1a\x18.filevault.LoginResponseB5Z3github.com/SIMIIIII/filevault/api-gateway/filevaultb\x06proto3"
 
 var (
 	file_filevault_proto_rawDescOnce sync.Once
@@ -1082,48 +1566,68 @@ func file_filevault_proto_rawDescGZIP() []byte {
 	return file_filevault_proto_rawDescData
 }
 
-var file_filevault_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_filevault_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_filevault_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_filevault_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_filevault_proto_goTypes = []any{
-	(Status)(0),              // 0: filevault.Status
-	(*File)(nil),             // 1: filevault.File
-	(*User)(nil),             // 2: filevault.User
-	(*UploadMetadata)(nil),   // 3: filevault.UploadMetadata
-	(*UploadChunk)(nil),      // 4: filevault.UploadChunk
-	(*UploadResponse)(nil),   // 5: filevault.UploadResponse
-	(*DownloadRequest)(nil),  // 6: filevault.DownloadRequest
-	(*DataChunk)(nil),        // 7: filevault.DataChunk
-	(*ListRequest)(nil),      // 8: filevault.ListRequest
-	(*ListResponse)(nil),     // 9: filevault.ListResponse
-	(*DeleteRequest)(nil),    // 10: filevault.DeleteRequest
-	(*DeleteResponse)(nil),   // 11: filevault.DeleteResponse
-	(*LoginRequest)(nil),     // 12: filevault.LoginRequest
-	(*LoginResponse)(nil),    // 13: filevault.LoginResponse
-	(*RegisterRequest)(nil),  // 14: filevault.RegisterRequest
-	(*RegisterResponse)(nil), // 15: filevault.RegisterResponse
+	(Status)(0),                 // 0: filevault.Status
+	(RequestListTcp)(0),         // 1: filevault.RequestListTcp
+	(*File)(nil),                // 2: filevault.File
+	(*User)(nil),                // 3: filevault.User
+	(*UploadMetadata)(nil),      // 4: filevault.UploadMetadata
+	(*UploadChunk)(nil),         // 5: filevault.UploadChunk
+	(*UploadResponse)(nil),      // 6: filevault.UploadResponse
+	(*DownloadRequest)(nil),     // 7: filevault.DownloadRequest
+	(*DownloadResponse)(nil),    // 8: filevault.DownloadResponse
+	(*DownloadReply)(nil),       // 9: filevault.DownloadReply
+	(*DataChunk)(nil),           // 10: filevault.DataChunk
+	(*ListRequest)(nil),         // 11: filevault.ListRequest
+	(*ListResponse)(nil),        // 12: filevault.ListResponse
+	(*DeleteRequest)(nil),       // 13: filevault.DeleteRequest
+	(*DeleteResponse)(nil),      // 14: filevault.DeleteResponse
+	(*LoginRequest)(nil),        // 15: filevault.LoginRequest
+	(*LoginResponse)(nil),       // 16: filevault.LoginResponse
+	(*RegisterRequest)(nil),     // 17: filevault.RegisterRequest
+	(*RegisterResponse)(nil),    // 18: filevault.RegisterResponse
+	(*RequestTypeResponse)(nil), // 19: filevault.RequestTypeResponse
+	(*LogWithTokenRequest)(nil), // 20: filevault.LogWithTokenRequest
+	(*HealthyResponse)(nil),     // 21: filevault.HealthyResponse
+	(*HealthyRequest)(nil),      // 22: filevault.HealthyRequest
 }
 var file_filevault_proto_depIdxs = []int32{
-	3,  // 0: filevault.UploadChunk.metadata:type_name -> filevault.UploadMetadata
+	4,  // 0: filevault.UploadChunk.metadata:type_name -> filevault.UploadMetadata
 	0,  // 1: filevault.UploadResponse.status:type_name -> filevault.Status
-	1,  // 2: filevault.ListResponse.files:type_name -> filevault.File
-	0,  // 3: filevault.RegisterResponse.status:type_name -> filevault.Status
-	8,  // 4: filevault.FileVault.List:input_type -> filevault.ListRequest
-	10, // 5: filevault.FileVault.Delete:input_type -> filevault.DeleteRequest
-	4,  // 6: filevault.FileVault.Upload:input_type -> filevault.UploadChunk
-	6,  // 7: filevault.FileVault.Download:input_type -> filevault.DownloadRequest
-	12, // 8: filevault.FileVault.Login:input_type -> filevault.LoginRequest
-	14, // 9: filevault.FileVault.Register:input_type -> filevault.RegisterRequest
-	9,  // 10: filevault.FileVault.List:output_type -> filevault.ListResponse
-	11, // 11: filevault.FileVault.Delete:output_type -> filevault.DeleteResponse
-	5,  // 12: filevault.FileVault.Upload:output_type -> filevault.UploadResponse
-	7,  // 13: filevault.FileVault.Download:output_type -> filevault.DataChunk
-	13, // 14: filevault.FileVault.Login:output_type -> filevault.LoginResponse
-	15, // 15: filevault.FileVault.Register:output_type -> filevault.RegisterResponse
-	10, // [10:16] is the sub-list for method output_type
-	4,  // [4:10] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	0,  // 2: filevault.DownloadResponse.status:type_name -> filevault.Status
+	4,  // 3: filevault.DownloadResponse.metadata:type_name -> filevault.UploadMetadata
+	8,  // 4: filevault.DownloadReply.header:type_name -> filevault.DownloadResponse
+	10, // 5: filevault.DownloadReply.chunk:type_name -> filevault.DataChunk
+	0,  // 6: filevault.ListResponse.status:type_name -> filevault.Status
+	2,  // 7: filevault.ListResponse.files:type_name -> filevault.File
+	0,  // 8: filevault.DeleteResponse.status:type_name -> filevault.Status
+	0,  // 9: filevault.LoginResponse.status:type_name -> filevault.Status
+	0,  // 10: filevault.RegisterResponse.status:type_name -> filevault.Status
+	0,  // 11: filevault.RequestTypeResponse.status:type_name -> filevault.Status
+	0,  // 12: filevault.HealthyResponse.status:type_name -> filevault.Status
+	11, // 13: filevault.FileVault.List:input_type -> filevault.ListRequest
+	13, // 14: filevault.FileVault.Delete:input_type -> filevault.DeleteRequest
+	5,  // 15: filevault.FileVault.Upload:input_type -> filevault.UploadChunk
+	7,  // 16: filevault.FileVault.Download:input_type -> filevault.DownloadRequest
+	15, // 17: filevault.FileVault.Login:input_type -> filevault.LoginRequest
+	17, // 18: filevault.FileVault.Register:input_type -> filevault.RegisterRequest
+	22, // 19: filevault.FileVault.Healthy:input_type -> filevault.HealthyRequest
+	20, // 20: filevault.FileVault.LogWithToken:input_type -> filevault.LogWithTokenRequest
+	12, // 21: filevault.FileVault.List:output_type -> filevault.ListResponse
+	14, // 22: filevault.FileVault.Delete:output_type -> filevault.DeleteResponse
+	6,  // 23: filevault.FileVault.Upload:output_type -> filevault.UploadResponse
+	9,  // 24: filevault.FileVault.Download:output_type -> filevault.DownloadReply
+	16, // 25: filevault.FileVault.Login:output_type -> filevault.LoginResponse
+	18, // 26: filevault.FileVault.Register:output_type -> filevault.RegisterResponse
+	21, // 27: filevault.FileVault.Healthy:output_type -> filevault.HealthyResponse
+	16, // 28: filevault.FileVault.LogWithToken:output_type -> filevault.LoginResponse
+	21, // [21:29] is the sub-list for method output_type
+	13, // [13:21] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_filevault_proto_init() }
@@ -1135,13 +1639,17 @@ func file_filevault_proto_init() {
 		(*UploadChunk_Metadata)(nil),
 		(*UploadChunk_Data)(nil),
 	}
+	file_filevault_proto_msgTypes[7].OneofWrappers = []any{
+		(*DownloadReply_Header)(nil),
+		(*DownloadReply_Chunk)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_filevault_proto_rawDesc), len(file_filevault_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   15,
+			NumEnums:      2,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

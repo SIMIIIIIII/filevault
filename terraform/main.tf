@@ -73,23 +73,47 @@ resource "docker_container" "postgres" {
   restart = "unless-stopped"
 }
 
-# FileVault API - only for dev
+resource "random_password" "jwt_dev" {
+  count   = local.deploy_docker ? 1 : 0
+  length  = 64
+  special = false
+}
+
+# FileVault server (axum mode) - only for dev
 resource "docker_container" "filevault" {
   count = local.deploy_docker ? 1 : 0
-  name  = "filevault-api"
+  name  = "filevault-axum"
   image = docker_image.filevault[0].image_id
   env = [
     "DATABASE_URL=postgresql://filevault:${var.db_password}@postgres/filevault",
+    "JWT_SECRET=${random_password.jwt_dev[0].result}",
+    "BCRYPT_COST=12",
     "RUST_LOG=info",
   ]
-  command = ["0.0.0.0", "8443"]
+  command = ["--axum", "--host", "0.0.0.0", "--port", "8082"]
   ports {
-    internal = 8443
-    external = 8443
+    internal = 8082
+    external = 8082
   }
   volumes {
     volume_name    = docker_volume.uploads[0].name
-    container_path = "/data"
+    container_path = "/app/server_files"
+  }
+  # Only the three files the server needs; ca.key and client.key stay on the host.
+  volumes {
+    host_path      = abspath("${path.module}/../pki/ca/ca.crt")
+    container_path = "/app/pki/ca/ca.crt"
+    read_only      = true
+  }
+  volumes {
+    host_path      = abspath("${path.module}/../pki/server/server.crt")
+    container_path = "/app/pki/server/server.crt"
+    read_only      = true
+  }
+  volumes {
+    host_path      = abspath("${path.module}/../pki/server/server.key")
+    container_path = "/app/pki/server/server.key"
+    read_only      = true
   }
   networks_advanced {
     name = docker_network.app[0].name
@@ -103,5 +127,5 @@ resource "docker_container" "filevault" {
 
 # Outputs
 output "api_url" {
-  value = "https://localhost:8443"
+  value = "https://localhost:8082"
 }
