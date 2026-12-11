@@ -225,7 +225,7 @@ token. Registration and login return a JWT.
 | `POST` | `/auth/register` | Register (`fullname`, `username`, `email`, `password`) | mTLS |
 | `POST` | `/auth/login` | Login (`email`, `password`) | mTLS |
 | `POST` | `/auth/log_with_token` | Validate a token and record login | mTLS |
-| `POST` | `/list` | List files (`page`, `limit`) | mTLS + JWT |
+| `GET` | `/list` | List files (`page`, `limit`) | mTLS + JWT |
 | `POST` | `/` | Upload a multipart file | mTLS + JWT |
 | `GET` | `/files/{id}` | Download a file; supports byte ranges | mTLS + JWT |
 | `DELETE` | `/files/{id}` | Delete a file | mTLS + JWT |
@@ -240,7 +240,7 @@ TOKEN=$(curl "${TLS[@]}" -sS https://localhost:8082/auth/register \
   -d '{"fullname":"Example User","username":"example","email":"user@example.com","password":"change-me"}' \
   | jq -r .token)
 
-curl "${TLS[@]}" -sS https://localhost:8082/list \
+curl "${TLS[@]}" -sS -X GET https://localhost:8082/list \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"page":1,"limit":20}'
